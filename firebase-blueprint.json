@@ -1,0 +1,364 @@
+{
+  "entities": {
+    "BusinessProfile": {
+      "title": "BusinessProfile",
+      "description": "Business owner settings, branding, and invoice defaults.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "logoDataUrl": { "type": "string", "maxLength": 200000 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "signatureName": { "type": "string", "maxLength": 100 },
+        "invoiceFooter": { "type": "string", "maxLength": 300 },
+        "termsAndConditions": { "type": "string", "maxLength": 1000 },
+        "defaultCurrency": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "defaultDiscountPercent": { "type": "number" },
+        "defaultGstPercent": { "type": "number" },
+        "invoicePrefix": { "type": "string", "minLength": 1, "maxLength": 15 },
+        "language": { "type": "string", "enum": ["en", "bn"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "businessName",
+        "defaultCurrency",
+        "defaultDiscountPercent",
+        "defaultGstPercent",
+        "invoicePrefix",
+        "language",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BusinessCounters": {
+      "title": "BusinessCounters",
+      "description": "Monotonic sequential serial counters for memos, payments, and transactions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memoSeq": { "type": "integer" },
+        "trxSeq": { "type": "integer" },
+        "paySeq": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memoSeq", "trxSeq", "paySeq", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer profile and aggregated financial ledger summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "totalSales": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "outstandingDue": { "type": "number" },
+        "memoCount": { "type": "integer" },
+        "lastActivityAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "phone",
+        "totalSales",
+        "totalPaid",
+        "outstandingDue",
+        "memoCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Memo": {
+      "title": "Memo",
+      "description": "Sales invoice / business memo header and accounting totals.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memoNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "seqNumber": { "type": "integer" },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "customerAddress": { "type": "string", "maxLength": 300 },
+        "memoDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "dueDate": { "type": "string", "maxLength": 10 },
+        "itemCount": { "type": "integer" },
+        "totalQuantity": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "gstPercent": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "additionalCharges": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "amountReceived": { "type": "number" },
+        "netPaid": { "type": "number" },
+        "remainingDue": { "type": "number" },
+        "changeAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["paid", "partially_paid", "unpaid", "overpaid", "cancelled"] },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bkash", "nagad", "bank_transfer", "other"] },
+        "paymentNotes": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "revision": { "type": "integer" },
+        "isCancelled": { "type": "boolean" },
+        "correctionReason": { "type": "string", "maxLength": 300 },
+        "businessDateTime": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "memoNumber",
+        "seqNumber",
+        "idempotencyKey",
+        "customerId",
+        "customerName",
+        "customerPhone",
+        "memoDate",
+        "itemCount",
+        "totalQuantity",
+        "subtotal",
+        "discountPercent",
+        "discountAmount",
+        "gstPercent",
+        "gstAmount",
+        "additionalCharges",
+        "grandTotal",
+        "amountReceived",
+        "netPaid",
+        "remainingDue",
+        "changeAmount",
+        "paymentStatus",
+        "paymentMethod",
+        "revision",
+        "isCancelled",
+        "businessDateTime",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemoItemChunk": {
+      "title": "MemoItemChunk",
+      "description": "Bounded chunk (up to 100 items) of line items belonging to a memo.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chunkIndex": { "type": "integer" },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memoId", "chunkIndex", "items", "createdAt", "updatedAt"]
+    },
+    "MemoAuditLog": {
+      "title": "MemoAuditLog",
+      "description": "Immutable audit record for memo creation, corrections, allocations, and cancellations.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memoNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "action": { "type": "string", "enum": ["created", "corrected", "cancelled", "payment_allocated"] },
+        "reason": { "type": "string", "maxLength": 300 },
+        "previousGrandTotal": { "type": "number" },
+        "newGrandTotal": { "type": "number" },
+        "previousRemainingDue": { "type": "number" },
+        "newRemainingDue": { "type": "number" },
+        "businessDateTime": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "memoId",
+        "memoNumber",
+        "action",
+        "previousGrandTotal",
+        "newGrandTotal",
+        "previousRemainingDue",
+        "newRemainingDue",
+        "businessDateTime",
+        "createdAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Customer payment collection and invoice allocation record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "seqNumber": { "type": "integer" },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "paymentDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "amountTendered": { "type": "number" },
+        "netAmount": { "type": "number" },
+        "changeAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bkash", "nagad", "bank_transfer", "other"] },
+        "reference": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "sourceType": { "type": "string", "enum": ["memo_initial", "due_collection", "reversal"] },
+        "isReversed": { "type": "boolean" },
+        "reversedPaymentId": { "type": "string", "maxLength": 128 },
+        "allocations": { "type": "array" },
+        "businessDateTime": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "paymentNumber",
+        "seqNumber",
+        "idempotencyKey",
+        "customerId",
+        "customerName",
+        "customerPhone",
+        "paymentDate",
+        "amountTendered",
+        "netAmount",
+        "changeAmount",
+        "paymentMethod",
+        "sourceType",
+        "isReversed",
+        "allocations",
+        "businessDateTime",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Immutable chronological financial ledger event.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transactionNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "seqNumber": { "type": "integer" },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transactionDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "businessDateTime": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "transactionType": {
+          "type": "string",
+          "enum": ["new_sale", "customer_payment", "previous_due_payment", "invoice_correction", "payment_reversal"]
+        },
+        "relatedMemoId": { "type": "string", "maxLength": 128 },
+        "relatedMemoNumber": { "type": "string", "maxLength": 40 },
+        "relatedPaymentId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bkash", "nagad", "bank_transfer", "other", "none"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "transactionNumber",
+        "seqNumber",
+        "idempotencyKey",
+        "transactionDate",
+        "businessDateTime",
+        "customerId",
+        "customerName",
+        "customerPhone",
+        "transactionType",
+        "amount",
+        "paymentMethod",
+        "createdAt"
+      ]
+    },
+    "MemoDraft": {
+      "title": "MemoDraft",
+      "description": "Auto-saved unfinished memo draft for recovery across sessions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerAddress": { "type": "string", "maxLength": 300 },
+        "memoDate": { "type": "string", "maxLength": 10 },
+        "dueDate": { "type": "string", "maxLength": 10 },
+        "discountPercent": { "type": "number" },
+        "gstPercent": { "type": "number" },
+        "additionalCharges": { "type": "number" },
+        "amountReceived": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bkash", "nagad", "bank_transfer", "other"] },
+        "paymentNotes": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "items": { "type": "array" },
+        "totalItemCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "items", "totalItemCount", "updatedAt"]
+    },
+    "IdempotencyRecord": {
+      "title": "IdempotencyRecord",
+      "description": "Prevents duplicate memo or payment submissions during retries.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resourceType": { "type": "string", "enum": ["memo", "payment"] },
+        "resourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "resourceType", "resourceId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/BusinessProfile" },
+      "description": "Tenant root document storing business profile and settings."
+    },
+    "/businesses/{businessId}/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/BusinessCounters" },
+      "description": "Monotonic sequential serial counters for the business."
+    },
+    "/businesses/{businessId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer accounts and aggregated balances."
+    },
+    "/businesses/{businessId}/memos/{memoId}": {
+      "schema": { "$ref": "#/entities/Memo" },
+      "description": "Sales memos / invoices."
+    },
+    "/businesses/{businessId}/memos/{memoId}/itemChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MemoItemChunk" },
+      "description": "Bounded chunks of product line items for unlimited row support."
+    },
+    "/businesses/{businessId}/memos/{memoId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/MemoAuditLog" },
+      "description": "Append-only audit trail for memo lifecycle."
+    },
+    "/businesses/{businessId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Payment collections and allocations."
+    },
+    "/businesses/{businessId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Append-only financial transaction ledger."
+    },
+    "/businesses/{businessId}/drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/MemoDraft" },
+      "description": "Auto-saved unfinished memo drafts."
+    },
+    "/businesses/{businessId}/idempotency/{key}": {
+      "schema": { "$ref": "#/entities/IdempotencyRecord" },
+      "description": "Idempotency locks preventing duplicate submissions."
+    }
+  }
+}

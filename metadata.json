@@ -1,0 +1,6 @@
+{
+  "name": "HisabKhata — Business Memo & Accounts",
+  "description": "Mobile-first Business Memo, Invoice, Customer Ledger, and Accounts Management System for Bangladeshi shops and businesses.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

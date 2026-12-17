@@ -1,0 +1,376 @@
+import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { AlertCircle } from 'lucide-react';
+import { AuthGate } from './components/AuthGate';
+import { CreateMemoView } from './components/CreateMemoView';
+import { CustomerAccountsView } from './components/CustomerAccountsView';
+import { CustomersView } from './components/CustomersView';
+import { DashboardView } from './components/DashboardView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Layout } from './components/Layout';
+import { MemoPreviewModal } from './components/MemoPreviewModal';
+import { PaymentsHistoryView } from './components/PaymentsHistoryView';
+import { ReportsView } from './components/ReportsView';
+import { SettingsView } from './components/SettingsView';
+import { TransactionsHistoryView } from './components/TransactionsHistoryView';
+import { AllMemosView } from './components/AllMemosView';
+import { auth, testConnection } from './firebase';
+import {
+  defaultBusinessProfile,
+  ensureBusinessProfile,
+  fetchAllCustomers,
+  fetchAllMemos,
+  fetchAllPayments,
+  fetchAllTransactions,
+  fetchCounters,
+  fetchMemoItems,
+  updateBusinessProfile,
+} from './services/firestoreService';
+import type {
+  AppLanguage,
+  BusinessCounters,
+  BusinessProfile,
+  Customer,
+  Memo,
+  MemoLineItem,
+  NavSection,
+  Payment,
+  TransactionRecord,
+} from './types';
+
+function MainApp() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [lang, setLang] = useState<AppLanguage>('en');
+  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [selectedLedgerCustomerId, setSelectedLedgerCustomerId] = useState<string | null>(null);
+
+  const [profile, setProfile] = useState<BusinessProfile>(() => defaultBusinessProfile('init'));
+  const [counters, setCounters] = useState<BusinessCounters>({
+    ownerId: '',
+    memoSeq: 0,
+    trxSeq: 0,
+    paySeq: 0,
+  });
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [memos, setMemos] = useState<Memo[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+
+  const [loadingData, setLoadingData] = useState(false);
+  const [dataError, setDataError] = useState('');
+
+  // Preview Modal State
+  const [previewMemo, setPreviewMemo] = useState<Memo | null>(null);
+  const [previewItems, setPreviewItems] = useState<MemoLineItem[]>([]);
+  const [previewPayment, setPreviewPayment] = useState<Payment | null>(null);
+  const [previewFormat, setPreviewFormat] = useState<'a4' | 'thermal'>('a4');
+  const [previewAutoDownload, setPreviewAutoDownload] = useState(false);
+
+  useEffect(() => {
+    testConnection();
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  const loadBusinessData = useCallback(async (currentUser: User) => {
+    setLoadingData(true);
+    setDataError('');
+    try {
+      const prof = await ensureBusinessProfile(
+        currentUser.uid,
+        currentUser.email,
+        currentUser.displayName,
+      );
+      setProfile(prof);
+      if (prof.language === 'bn' || prof.language === 'en') {
+        setLang(prof.language);
+      }
+
+      const [cCounters, cCustomers, cMemos, cPayments, cTrx] = await Promise.all([
+        fetchCounters(currentUser.uid),
+        fetchAllCustomers(currentUser.uid),
+        fetchAllMemos(currentUser.uid),
+        fetchAllPayments(currentUser.uid),
+        fetchAllTransactions(currentUser.uid),
+      ]);
+
+      setCounters(cCounters);
+      setCustomers(cCustomers);
+      setMemos(cMemos);
+      setPayments(cPayments);
+      setTransactions(cTrx);
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : 'Failed to load business data.';
+      try {
+        const parsed = JSON.parse(msg);
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        // Ignore
+      }
+      setDataError(msg);
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authReady && user) {
+      loadBusinessData(user);
+    }
+  }, [authReady, user, loadBusinessData]);
+
+  const handleToggleLang = async (nextLang: AppLanguage) => {
+    setLang(nextLang);
+    if (user && profile.ownerId === user.uid) {
+      const updated = { ...profile, language: nextLang };
+      setProfile(updated);
+      try {
+        await updateBusinessProfile(user.uid, {
+          businessName: updated.businessName,
+          logoDataUrl: updated.logoDataUrl,
+          address: updated.address,
+          phone: updated.phone,
+          email: updated.email,
+          signatureName: updated.signatureName,
+          invoiceFooter: updated.invoiceFooter,
+          termsAndConditions: updated.termsAndConditions,
+          defaultCurrency: updated.defaultCurrency,
+          defaultDiscountPercent: updated.defaultDiscountPercent,
+          defaultGstPercent: updated.defaultGstPercent,
+          invoicePrefix: updated.invoicePrefix,
+          language: nextLang,
+        });
+      } catch {
+        // Non-blocking language sync
+      }
+    }
+  };
+
+  const handleOpenMemoById = async (memo: Memo) => {
+    if (!user) return;
+    const items = await fetchMemoItems(user.uid, memo.id);
+    setPreviewPayment(null);
+    setPreviewMemo(memo);
+    setPreviewItems(items);
+    setPreviewFormat('a4');
+    setPreviewAutoDownload(false);
+  };
+
+  const handleOpenPreview = (
+    memo: Memo,
+    items: MemoLineItem[],
+    format: 'a4' | 'thermal',
+    autoDownload = false,
+  ) => {
+    setPreviewPayment(null);
+    setPreviewMemo(memo);
+    setPreviewItems(items);
+    setPreviewFormat(format);
+    setPreviewAutoDownload(autoDownload);
+  };
+
+  const handleOpenPaymentReceipt = (payment: Payment) => {
+    setPreviewMemo(null);
+    setPreviewItems([]);
+    setPreviewPayment(payment);
+    setPreviewFormat('a4');
+    setPreviewAutoDownload(false);
+  };
+
+  const handleOpenCustomerLedger = (customerId: string) => {
+    setSelectedLedgerCustomerId(customerId);
+    setActiveSection('customer_accounts');
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="text-sm font-medium text-slate-600">Initializing HisabKhata...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthGate lang={lang} onToggleLang={handleToggleLang} />;
+  }
+
+  return (
+    <Layout
+      activeSection={activeSection}
+      onNavigate={setActiveSection}
+      profile={profile}
+      lang={lang}
+      onToggleLang={handleToggleLang}
+      onSignOut={() => signOut(auth)}
+      onRefresh={() => loadBusinessData(user)}
+      refreshing={loadingData}
+      userEmail={user.email}
+    >
+      {dataError && (
+        <div className="mb-4 p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-sm text-rose-800">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{dataError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadBusinessData(user)}
+            className="px-3 py-1.5 bg-rose-700 text-white text-xs font-semibold rounded-lg cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loadingData && memos.length === 0 && customers.length === 0 ? (
+        <div className="space-y-4 animate-pulse">
+          <div className="h-8 w-56 bg-slate-200 rounded-lg" />
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-24 bg-white border border-slate-200 rounded-xl" />
+            ))}
+          </div>
+          <div className="h-64 bg-white border border-slate-200 rounded-xl" />
+        </div>
+      ) : (
+        <>
+          {activeSection === 'dashboard' && (
+            <DashboardView
+              profile={profile}
+              customers={customers}
+              memos={memos}
+              payments={payments}
+              transactions={transactions}
+              lang={lang}
+              onNavigate={setActiveSection}
+              onOpenMemo={handleOpenMemoById}
+              onOpenCustomerLedger={handleOpenCustomerLedger}
+            />
+          )}
+
+          {activeSection === 'create_memo' && (
+            <CreateMemoView
+              uid={user.uid}
+              profile={profile}
+              customers={customers}
+              nextMemoSeq={(counters.memoSeq ?? 0) + 1}
+              lang={lang}
+              onMemoCreated={() => {
+                loadBusinessData(user);
+              }}
+              onOpenPreview={handleOpenPreview}
+              onProfileUpdated={(updated) => setProfile(updated)}
+            />
+          )}
+
+          {activeSection === 'all_memos' && (
+            <AllMemosView
+              uid={user.uid}
+              profile={profile}
+              memos={memos}
+              lang={lang}
+              onDataChanged={() => loadBusinessData(user)}
+              onOpenPreview={handleOpenPreview}
+            />
+          )}
+
+          {activeSection === 'customers' && (
+            <CustomersView
+              uid={user.uid}
+              profile={profile}
+              customers={customers}
+              lang={lang}
+              onCustomersChanged={() => loadBusinessData(user)}
+              onOpenLedger={handleOpenCustomerLedger}
+            />
+          )}
+
+          {activeSection === 'customer_accounts' && (
+            <CustomerAccountsView
+              uid={user.uid}
+              profile={profile}
+              customers={customers}
+              memos={memos}
+              transactions={transactions}
+              initialCustomerId={selectedLedgerCustomerId}
+              lang={lang}
+              onDataChanged={() => loadBusinessData(user)}
+              onOpenMemo={handleOpenMemoById}
+              onOpenPaymentReceipt={handleOpenPaymentReceipt}
+            />
+          )}
+
+          {activeSection === 'payments' && (
+            <PaymentsHistoryView
+              uid={user.uid}
+              profile={profile}
+              payments={payments}
+              lang={lang}
+              onDataChanged={() => loadBusinessData(user)}
+              onOpenPaymentReceipt={handleOpenPaymentReceipt}
+            />
+          )}
+
+          {activeSection === 'transactions' && (
+            <TransactionsHistoryView
+              profile={profile}
+              transactions={transactions}
+              lang={lang}
+            />
+          )}
+
+          {activeSection === 'reports' && (
+            <ReportsView
+              profile={profile}
+              customers={customers}
+              memos={memos}
+              payments={payments}
+              lang={lang}
+            />
+          )}
+
+          {activeSection === 'settings' && (
+            <SettingsView
+              uid={user.uid}
+              profile={profile}
+              lang={lang}
+              onProfileSaved={(updated) => {
+                setProfile(updated);
+                setLang(updated.language);
+              }}
+            />
+          )}
+        </>
+      )}
+
+      {(previewMemo || previewPayment) && (
+        <MemoPreviewModal
+          profile={profile}
+          memo={previewMemo}
+          items={previewItems}
+          paymentReceipt={previewPayment}
+          initialFormat={previewFormat}
+          autoDownload={previewAutoDownload}
+          lang={lang}
+          onClose={() => {
+            setPreviewMemo(null);
+            setPreviewPayment(null);
+            setPreviewAutoDownload(false);
+          }}
+        />
+      )}
+    </Layout>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <MainApp />
+    </ErrorBoundary>
+  );
+}

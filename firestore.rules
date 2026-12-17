@@ -1,0 +1,539 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitive helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(businessId) {
+      return isSignedIn() && isValidId(businessId) && request.auth.uid == businessId;
+    }
+    function isVerifiedOwner(businessId) {
+      return isOwner(businessId) && request.auth.token.email_verified == true;
+    }
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+    function isNonNegNum(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+    function isNum(val) {
+      return (val is int || val is float);
+    }
+
+    // Entity Validation Blueprints
+    function isValidBusinessProfile(data, businessId) {
+      return data.keys().hasAll([
+        'ownerId', 'businessName', 'logoDataUrl', 'address', 'phone', 'email',
+        'signatureName', 'invoiceFooter', 'termsAndConditions', 'defaultCurrency',
+        'defaultDiscountPercent', 'defaultGstPercent', 'invoicePrefix', 'language',
+        'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'businessName', 'logoDataUrl', 'address', 'phone', 'email',
+        'signatureName', 'invoiceFooter', 'termsAndConditions', 'defaultCurrency',
+        'defaultDiscountPercent', 'defaultGstPercent', 'invoicePrefix', 'language',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == businessId &&
+      data.ownerId == request.auth.uid &&
+      isStr(data.businessName, 1, 120) &&
+      isStr(data.logoDataUrl, 0, 200000) &&
+      isStr(data.address, 0, 300) &&
+      isStr(data.phone, 0, 30) &&
+      isStr(data.email, 0, 120) &&
+      isStr(data.signatureName, 0, 100) &&
+      isStr(data.invoiceFooter, 0, 300) &&
+      isStr(data.termsAndConditions, 0, 1000) &&
+      isStr(data.defaultCurrency, 1, 10) &&
+      isNonNegNum(data.defaultDiscountPercent) && data.defaultDiscountPercent <= 100 &&
+      isNonNegNum(data.defaultGstPercent) && data.defaultGstPercent <= 100 &&
+      isStr(data.invoicePrefix, 1, 15) &&
+      data.language in ['en', 'bn'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCounters(data, businessId) {
+      return data.keys().hasAll(['ownerId', 'memoSeq', 'trxSeq', 'paySeq', 'updatedAt']) &&
+      data.keys().hasOnly(['ownerId', 'memoSeq', 'trxSeq', 'paySeq', 'updatedAt']) &&
+      data.ownerId == businessId &&
+      data.ownerId == request.auth.uid &&
+      data.memoSeq is int && data.memoSeq >= 0 &&
+      data.trxSeq is int && data.trxSeq >= 0 &&
+      data.paySeq is int && data.paySeq >= 0 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(data, businessId) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'phone', 'address', 'notes',
+        'totalSales', 'totalPaid', 'outstandingDue', 'memoCount',
+        'lastActivityAt', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'name', 'phone', 'address', 'notes',
+        'totalSales', 'totalPaid', 'outstandingDue', 'memoCount',
+        'lastActivityAt', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == businessId &&
+      data.ownerId == request.auth.uid &&
+      isStr(data.name, 1, 120) &&
+      isStr(data.phone, 1, 30) &&
+      isStr(data.address, 0, 300) &&
+      isStr(data.notes, 0, 500) &&
+      isNonNegNum(data.totalSales) &&
+      isNonNegNum(data.totalPaid) &&
+      isNonNegNum(data.outstandingDue) &&
+      data.memoCount is int && data.memoCount >= 0 &&
+      isStr(data.lastActivityAt, 0, 40) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMemo(data, businessId) {
+      return data.keys().hasAll([
+        'ownerId', 'memoNumber', 'seqNumber', 'idempotencyKey',
+        'customerId', 'customerName', 'customerPhone', 'customerAddress',
+        'memoDate', 'dueDate', 'itemCount', 'totalQuantity', 'subtotal',
+        'discountPercent', 'discountAmount', 'gstPercent', 'gstAmount',
+        'additionalCharges', 'grandTotal', 'amountReceived', 'netPaid',
+        'remainingDue', 'changeAmount', 'paymentStatus', 'paymentMethod',
+        'paymentNotes', 'notes', 'revision', 'isCancelled', 'correctionReason',
+        'businessDateTime', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'memoNumber', 'seqNumber', 'idempotencyKey',
+        'customerId', 'customerName', 'customerPhone', 'customerAddress',
+        'memoDate', 'dueDate', 'itemCount', 'totalQuantity', 'subtotal',
+        'discountPercent', 'discountAmount', 'gstPercent', 'gstAmount',
+        'additionalCharges', 'grandTotal', 'amountReceived', 'netPaid',
+        'remainingDue', 'changeAmount', 'paymentStatus', 'paymentMethod',
+        'paymentNotes', 'notes', 'revision', 'isCancelled', 'correctionReason',
+        'businessDateTime', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == businessId &&
+      data.ownerId == request.auth.uid &&
+      isStr(data.memoNumber, 1, 40) &&
+      data.seqNumber is int && data.seqNumber >= 1 &&
+      isValidId(data.idempotencyKey) &&
+      isValidId(data.customerId) &&
+      isStr(data.customerName, 1, 120) &&
+      isStr(data.customerPhone, 1, 30) &&
+      isStr(data.customerAddress, 0, 300) &&
+      isStr(data.memoDate, 10, 10) &&
+      isStr(data.dueDate, 0, 10) &&
+      data.itemCount is int && data.itemCount >= 1 &&
+      isNonNegNum(data.totalQuantity) &&
+      isNonNegNum(data.subtotal) &&
+      isNonNegNum(data.discountPercent) && data.discountPercent <= 100 &&
+      isNonNegNum(data.discountAmount) &&
+      isNonNegNum(data.gstPercent) && data.gstPercent <= 100 &&
+      isNonNegNum(data.gstAmount) &&
+      isNonNegNum(data.additionalCharges) &&
+      isNonNegNum(data.grandTotal) &&
+      isNonNegNum(data.amountReceived) &&
+      isNonNegNum(data.netPaid) &&
+      isNonNegNum(data.remainingDue) &&
+      isNonNegNum(data.changeAmount) &&
+      data.paymentStatus in ['paid', 'partially_paid', 'unpaid', 'overpaid', 'cancelled'] &&
+      data.paymentMethod in ['cash', 'bkash', 'nagad', 'bank_transfer', 'other'] &&
+      isStr(data.paymentNotes, 0, 500) &&
+      isStr(data.notes, 0, 500) &&
+      data.revision is int && data.revision >= 1 &&
+      data.isCancelled is bool &&
+      isStr(data.correctionReason, 0, 300) &&
+      isStr(data.businessDateTime, 1, 40) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidItemChunk(data, businessId, memoId) {
+      return data.keys().hasAll(['ownerId', 'memoId', 'chunkIndex', 'items', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['ownerId', 'memoId', 'chunkIndex', 'items', 'createdAt', 'updatedAt']) &&
+      data.ownerId == businessId &&
+      data.ownerId == request.auth.uid &&
+      data.memoId == memoId &&
+      data.chunkIndex is int && data.chunkIndex >= 0 &&
+      data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
+      data.items[0] is map &&
+      data.items[0].keys().hasAll(['id', 'name', 'quantity', 'unitPrice', 'total']) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, businessId, memoId) {
+      return data.keys().hasAll([
+        'ownerId', 'memoId', 'memoNumber', 'action', 'reason',
+        'previousGrandTotal', 'newGrandTotal', 'previousRemainingDue',
+        'newRemainingDue', 'businessDateTime', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'memoId', 'memoNumber', 'action', 'reason',
+        'previousGrandTotal', 'newGrandTotal', 'previousRemainingDue',
+        'newRemainingDue', 'businessDateTime', 'createdAt'
+      ]) &&
+      data.ownerId == businessId &&
+      data.ownerId == request.auth.uid &&
+      data.memoId == memoId &&
+      isStr(data.memoNumber, 1, 40) &&
+      data.action in ['created', 'corrected', 'cancelled', 'payment_allocated'] &&
+      isStr(data.reason, 0, 300) &&
+      isNonNegNum(data.previousGrandTotal) &&
+      isNonNegNum(data.newGrandTotal) &&
+      isNonNegNum(data.previousRemainingDue) &&
+      isNonNegNum(data.newRemainingDue) &&
+      isStr(data.businessDateTime, 1, 40) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidPayment(data, businessId) {
+      return data.keys().hasAll([
+        'ownerId', 'paymentNumber', 'seqNumber', 'idempotencyKey',
+        'customerId', 'customerName', 'customerPhone', 'paymentDate',
+        'amountTendered', 'netAmount', 'changeAmount', 'paymentMethod',
+        'reference', 'notes', 'sourceType', 'isReversed', 'reversedPaymentId',
+        'allocations', 'businessDateTime', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'paymentNumber', 'seqNumber', 'idempotencyKey',
+        'customerId', 'customerName', 'customerPhone', 'paymentDate',
+        'amountTendered', 'netAmount', 'changeAmount', 'paymentMethod',
+        'reference', 'notes', 'sourceType', 'isReversed', 'reversedPaymentId',
+        'allocations', 'businessDateTime', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == businessId &&
+      data.ownerId == request.auth.uid &&
+      isStr(data.paymentNumber, 1, 40) &&
+      data.seqNumber is int && data.seqNumber >= 1 &&
+      isValidId(data.idempotencyKey) &&
+      isValidId(data.customerId) &&
+      isStr(data.customerName, 1, 120) &&
+      isStr(data.customerPhone, 1, 30) &&
+      isStr(data.paymentDate, 10, 10) &&
+      isNonNegNum(data.amountTendered) &&
+      isNonNegNum(data.netAmount) &&
+      isNonNegNum(data.changeAmount) &&
+      data.paymentMethod in ['cash', 'bkash', 'nagad', 'bank_transfer', 'other'] &&
+      isStr(data.reference, 0, 200) &&
+      isStr(data.notes, 0, 500) &&
+      data.sourceType in ['memo_initial', 'due_collection', 'reversal'] &&
+      data.isReversed is bool &&
+      isStr(data.reversedPaymentId, 0, 128) &&
+      data.allocations is list && data.allocations.size() <= 50 &&
+      (data.allocations.size() == 0 || (
+        data.allocations[0] is map &&
+        data.allocations[0].keys().hasAll(['memoId', 'memoNumber', 'allocatedAmount'])
+      )) &&
+      isStr(data.businessDateTime, 1, 40) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, businessId) {
+      return data.keys().hasAll([
+        'ownerId', 'transactionNumber', 'seqNumber', 'idempotencyKey',
+        'transactionDate', 'businessDateTime', 'customerId', 'customerName',
+        'customerPhone', 'transactionType', 'relatedMemoId', 'relatedMemoNumber',
+        'relatedPaymentId', 'amount', 'paymentMethod', 'notes', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'transactionNumber', 'seqNumber', 'idempotencyKey',
+        'transactionDate', 'businessDateTime', 'customerId', 'customerName',
+        'customerPhone', 'transactionType', 'relatedMemoId', 'relatedMemoNumber',
+        'relatedPaymentId', 'amount', 'paymentMethod', 'notes', 'createdAt'
+      ]) &&
+      data.ownerId == businessId &&
+      data.ownerId == request.auth.uid &&
+      isStr(data.transactionNumber, 1, 40) &&
+      data.seqNumber is int && data.seqNumber >= 1 &&
+      isValidId(data.idempotencyKey) &&
+      isStr(data.transactionDate, 10, 10) &&
+      isStr(data.businessDateTime, 1, 40) &&
+      isValidId(data.customerId) &&
+      isStr(data.customerName, 1, 120) &&
+      isStr(data.customerPhone, 1, 30) &&
+      data.transactionType in ['new_sale', 'customer_payment', 'previous_due_payment', 'invoice_correction', 'payment_reversal'] &&
+      isStr(data.relatedMemoId, 0, 128) &&
+      isStr(data.relatedMemoNumber, 0, 40) &&
+      isStr(data.relatedPaymentId, 0, 128) &&
+      isNum(data.amount) &&
+      data.paymentMethod in ['cash', 'bkash', 'nagad', 'bank_transfer', 'other', 'none'] &&
+      isStr(data.notes, 0, 500) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidDraft(data, businessId) {
+      return data.keys().hasAll([
+        'ownerId', 'customerId', 'customerName', 'customerPhone', 'customerAddress',
+        'memoDate', 'dueDate', 'discountPercent', 'gstPercent', 'additionalCharges',
+        'amountReceived', 'paymentMethod', 'paymentNotes', 'notes',
+        'items', 'totalItemCount', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'customerId', 'customerName', 'customerPhone', 'customerAddress',
+        'memoDate', 'dueDate', 'discountPercent', 'gstPercent', 'additionalCharges',
+        'amountReceived', 'paymentMethod', 'paymentNotes', 'notes',
+        'items', 'totalItemCount', 'updatedAt'
+      ]) &&
+      data.ownerId == businessId &&
+      data.ownerId == request.auth.uid &&
+      isStr(data.customerId, 0, 128) &&
+      isStr(data.customerName, 0, 120) &&
+      isStr(data.customerPhone, 0, 30) &&
+      isStr(data.customerAddress, 0, 300) &&
+      isStr(data.memoDate, 0, 10) &&
+      isStr(data.dueDate, 0, 10) &&
+      isNonNegNum(data.discountPercent) && data.discountPercent <= 100 &&
+      isNonNegNum(data.gstPercent) && data.gstPercent <= 100 &&
+      isNonNegNum(data.additionalCharges) &&
+      isNonNegNum(data.amountReceived) &&
+      data.paymentMethod in ['cash', 'bkash', 'nagad', 'bank_transfer', 'other'] &&
+      isStr(data.paymentNotes, 0, 500) &&
+      isStr(data.notes, 0, 500) &&
+      data.items is list && data.items.size() <= 150 &&
+      (data.items.size() == 0 || (
+        data.items[0] is map &&
+        data.items[0].keys().hasAll(['id', 'name', 'quantity', 'unitPrice', 'total'])
+      )) &&
+      data.totalItemCount is int && data.totalItemCount >= 0 &&
+      data.updatedAt is timestamp;
+    }
+
+    // Tenant Root: Business Profile & Settings
+    match /businesses/{businessId} {
+      allow get: if isOwner(businessId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(businessId) &&
+        isValidBusinessProfile(incoming(), businessId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(businessId) &&
+        isValidBusinessProfile(incoming(), businessId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'businessName', 'logoDataUrl', 'address', 'phone', 'email',
+          'signatureName', 'invoiceFooter', 'termsAndConditions', 'defaultCurrency',
+          'defaultDiscountPercent', 'defaultGstPercent', 'invoicePrefix', 'language',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Monotonic Serial Counters
+      match /meta/{metaId} {
+        allow get: if isOwner(businessId) && metaId == 'counters';
+        allow list: if false;
+        allow create: if isVerifiedOwner(businessId) &&
+          metaId == 'counters' &&
+          isValidCounters(incoming(), businessId) &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/businesses/$(businessId));
+        allow update: if isVerifiedOwner(businessId) &&
+          metaId == 'counters' &&
+          isValidCounters(incoming(), businessId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().memoSeq >= existing().memoSeq &&
+          incoming().trxSeq >= existing().trxSeq &&
+          incoming().paySeq >= existing().paySeq &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memoSeq', 'trxSeq', 'paySeq', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Customer Accounts & Ledger Summaries
+      match /customers/{customerId} {
+        allow get: if isValidId(customerId) && isOwner(businessId);
+        allow list: if isOwner(businessId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(customerId) &&
+          isVerifiedOwner(businessId) &&
+          isValidCustomer(incoming(), businessId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/businesses/$(businessId));
+        allow update: if isValidId(customerId) &&
+          isVerifiedOwner(businessId) &&
+          isValidCustomer(incoming(), businessId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'address', 'notes',
+            'totalSales', 'totalPaid', 'outstandingDue', 'memoCount',
+            'lastActivityAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(customerId) &&
+          isVerifiedOwner(businessId) &&
+          existing().ownerId == request.auth.uid &&
+          existing().memoCount == 0 &&
+          existing().totalSales == 0 &&
+          existing().totalPaid == 0;
+      }
+
+      // Memos / Invoices
+      match /memos/{memoId} {
+        allow get: if isValidId(memoId) && isOwner(businessId);
+        allow list: if isOwner(businessId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(memoId) &&
+          isVerifiedOwner(businessId) &&
+          isValidMemo(incoming(), businessId) &&
+          incoming().revision == 1 &&
+          incoming().isCancelled == false &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/businesses/$(businessId)/customers/$(incoming().customerId)) &&
+          existsAfter(/databases/$(database)/documents/businesses/$(businessId)/meta/counters);
+        allow update: if isValidId(memoId) &&
+          isVerifiedOwner(businessId) &&
+          isValidMemo(incoming(), businessId) &&
+          existing().isCancelled == false &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().memoNumber == existing().memoNumber &&
+          incoming().seqNumber == existing().seqNumber &&
+          incoming().idempotencyKey == existing().idempotencyKey &&
+          incoming().customerId == existing().customerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            (
+              incoming().isCancelled == false &&
+              incoming().revision == existing().revision &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'amountReceived', 'netPaid', 'remainingDue', 'changeAmount',
+                'paymentStatus', 'updatedAt'
+              ])
+            ) || (
+              incoming().revision == existing().revision + 1 &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'itemCount', 'totalQuantity', 'subtotal', 'discountPercent',
+                'discountAmount', 'gstPercent', 'gstAmount', 'additionalCharges',
+                'grandTotal', 'amountReceived', 'netPaid', 'remainingDue',
+                'changeAmount', 'paymentStatus', 'notes', 'revision',
+                'isCancelled', 'correctionReason', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if false;
+
+        // Unlimited Line Items in Bounded Chunks
+        match /itemChunks/{chunkId} {
+          allow get: if isValidId(memoId) && isValidId(chunkId) && isOwner(businessId);
+          allow list: if isValidId(memoId) && isOwner(businessId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(memoId) && isValidId(chunkId) &&
+            isVerifiedOwner(businessId) &&
+            isValidItemChunk(incoming(), businessId, memoId) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            existsAfter(/databases/$(database)/documents/businesses/$(businessId)/memos/$(memoId)) &&
+            getAfter(/databases/$(database)/documents/businesses/$(businessId)/memos/$(memoId)).data.isCancelled == false;
+          allow update: if isValidId(memoId) && isValidId(chunkId) &&
+            isVerifiedOwner(businessId) &&
+            isValidItemChunk(incoming(), businessId, memoId) &&
+            incoming().ownerId == existing().ownerId &&
+            incoming().memoId == existing().memoId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['items', 'chunkIndex', 'updatedAt']) &&
+            get(/databases/$(database)/documents/businesses/$(businessId)/memos/$(memoId)).data.isCancelled == false;
+          allow delete: if isValidId(memoId) && isValidId(chunkId) &&
+            isVerifiedOwner(businessId) &&
+            existing().ownerId == request.auth.uid &&
+            get(/databases/$(database)/documents/businesses/$(businessId)/memos/$(memoId)).data.isCancelled == false;
+        }
+
+        // Append-Only Audit Logs
+        match /auditLogs/{logId} {
+          allow get: if isValidId(memoId) && isValidId(logId) && isOwner(businessId);
+          allow list: if isValidId(memoId) && isOwner(businessId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(memoId) && isValidId(logId) &&
+            isVerifiedOwner(businessId) &&
+            isValidAuditLog(incoming(), businessId, memoId) &&
+            incoming().createdAt == request.time &&
+            existsAfter(/databases/$(database)/documents/businesses/$(businessId)/memos/$(memoId));
+          allow update, delete: if false;
+        }
+      }
+
+      // Payments
+      match /payments/{paymentId} {
+        allow get: if isValidId(paymentId) && isOwner(businessId);
+        allow list: if isOwner(businessId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(paymentId) &&
+          isVerifiedOwner(businessId) &&
+          isValidPayment(incoming(), businessId) &&
+          incoming().isReversed == false &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/businesses/$(businessId)/customers/$(incoming().customerId));
+        allow update: if isValidId(paymentId) &&
+          isVerifiedOwner(businessId) &&
+          isValidPayment(incoming(), businessId) &&
+          existing().isReversed == false &&
+          incoming().isReversed == true &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().paymentNumber == existing().paymentNumber &&
+          incoming().seqNumber == existing().seqNumber &&
+          incoming().idempotencyKey == existing().idempotencyKey &&
+          incoming().customerId == existing().customerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isReversed', 'notes', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Append-Only Financial Transaction Ledger
+      match /transactions/{transactionId} {
+        allow get: if isValidId(transactionId) && isOwner(businessId);
+        allow list: if isOwner(businessId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(transactionId) &&
+          isVerifiedOwner(businessId) &&
+          isValidTransaction(incoming(), businessId) &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/businesses/$(businessId)/customers/$(incoming().customerId));
+        allow update, delete: if false;
+      }
+
+      // Auto-Saved Drafts
+      match /drafts/{draftId} {
+        allow get: if isValidId(draftId) && isOwner(businessId);
+        allow list: if isOwner(businessId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(draftId) &&
+          isVerifiedOwner(businessId) &&
+          isValidDraft(incoming(), businessId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(draftId) &&
+          isVerifiedOwner(businessId) &&
+          isValidDraft(incoming(), businessId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerId', 'customerName', 'customerPhone', 'customerAddress',
+            'memoDate', 'dueDate', 'discountPercent', 'gstPercent', 'additionalCharges',
+            'amountReceived', 'paymentMethod', 'paymentNotes', 'notes',
+            'items', 'totalItemCount', 'updatedAt'
+          ]);
+        allow delete: if isValidId(draftId) &&
+          isVerifiedOwner(businessId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      // Idempotency Records
+      match /idempotency/{key} {
+        allow get: if isValidId(key) && isOwner(businessId);
+        allow list: if false;
+        allow create: if isValidId(key) &&
+          isVerifiedOwner(businessId) &&
+          incoming().keys().hasAll(['ownerId', 'resourceType', 'resourceId', 'createdAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'resourceType', 'resourceId', 'createdAt']) &&
+          incoming().ownerId == businessId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().resourceType in ['memo', 'payment'] &&
+          isStr(incoming().resourceId, 1, 128) &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
