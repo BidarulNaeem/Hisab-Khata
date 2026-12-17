@@ -22,6 +22,7 @@ interface DashboardViewProps {
   onNavigate: (section: NavSection) => void;
   onOpenMemo: (memo: Memo) => void;
   onOpenCustomerLedger: (customerId: string) => void;
+  onOpenDueMemos?: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -34,6 +35,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigate,
   onOpenMemo,
   onOpenCustomerLedger,
+  onOpenDueMemos,
 }) => {
   const t = getT(lang);
   const currency = profile.defaultCurrency || '৳';
@@ -288,13 +290,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('reports')}
-            className="mt-4 w-full py-2 text-xs font-medium text-blue-600 hover:bg-blue-50 rounded-lg border border-blue-200 transition-colors cursor-pointer"
-          >
-            {t.nav.reports}
-          </button>
+          <div className="mt-4 flex flex-col gap-2">
+            {(metrics.partialCount > 0 || metrics.unpaidCount > 0) && onOpenDueMemos && (
+              <button
+                type="button"
+                onClick={onOpenDueMemos}
+                className="w-full py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors cursor-pointer"
+              >
+                {lang === 'bn'
+                  ? `বাকি ও আংশিক মেমো আদায় (${metrics.partialCount + metrics.unpaidCount})`
+                  : `Collect Due Memos (${metrics.partialCount + metrics.unpaidCount})`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('reports')}
+              className="w-full py-2 text-xs font-medium text-blue-600 hover:bg-blue-50 rounded-lg border border-blue-200 transition-colors cursor-pointer"
+            >
+              {t.nav.reports}
+            </button>
+          </div>
         </div>
       </div>
 

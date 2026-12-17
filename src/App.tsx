@@ -8,6 +8,7 @@ import { CustomersView } from './components/CustomersView';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout } from './components/Layout';
+import { MemoInstallmentModal } from './components/MemoInstallmentModal';
 import { MemoPreviewModal } from './components/MemoPreviewModal';
 import { PaymentsHistoryView } from './components/PaymentsHistoryView';
 import { ReportsView } from './components/ReportsView';
@@ -44,6 +45,8 @@ function MainApp() {
   const [lang, setLang] = useState<AppLanguage>('en');
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [selectedLedgerCustomerId, setSelectedLedgerCustomerId] = useState<string | null>(null);
+  const [memoInitialFilter, setMemoInitialFilter] = useState<'all' | 'due_partial'>('all');
+  const [quickInstallmentMemoId, setQuickInstallmentMemoId] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<BusinessProfile>(() => defaultBusinessProfile('init'));
   const [counters, setCounters] = useState<BusinessCounters>({
@@ -63,7 +66,13 @@ function MainApp() {
   // Preview Modal State
   const [previewMemo, setPreviewMemo] = useState<Memo | null>(null);
   const [previewItems, setPreviewItems] = useState<MemoLineItem[]>([]);
+  const [previewOtherMemosDue, setPreviewOtherMemosDue] = useState<number | undefined>(undefined);
   const [previewPayment, setPreviewPayment] = useState<Payment | null>(null);
+  const [previewCustomerStatement, setPreviewCustomerStatement] = useState<{
+    customer: Customer;
+    memos: Memo[];
+    payments: Payment[];
+  } | null>(null);
   const [previewFormat, setPreviewFormat] = useState<'a4' | 'thermal'>('a4');
   const [previewAutoDownload, setPreviewAutoDownload] = useState(false);
 
@@ -154,6 +163,8 @@ function MainApp() {
     if (!user) return;
     const items = await fetchMemoItems(user.uid, memo.id);
     setPreviewPayment(null);
+    setPreviewCustomerStatement(null);
+    setPreviewOtherMemosDue(undefined);
     setPreviewMemo(memo);
     setPreviewItems(items);
     setPreviewFormat('a4');
@@ -165,8 +176,11 @@ function MainApp() {
     items: MemoLineItem[],
     format: 'a4' | 'thermal',
     autoDownload = false,
+    otherMemosDue?: number,
   ) => {
     setPreviewPayment(null);
+    setPreviewCustomerStatement(null);
+    setPreviewOtherMemosDue(otherMemosDue);
     setPreviewMemo(memo);
     setPreviewItems(items);
     setPreviewFormat(format);
@@ -176,7 +190,23 @@ function MainApp() {
   const handleOpenPaymentReceipt = (payment: Payment) => {
     setPreviewMemo(null);
     setPreviewItems([]);
+    setPreviewOtherMemosDue(undefined);
+    setPreviewCustomerStatement(null);
     setPreviewPayment(payment);
+    setPreviewFormat('a4');
+    setPreviewAutoDownload(false);
+  };
+
+  const handleOpenCustomerStatement = (
+    customer: Customer,
+    custMemos: Memo[],
+    custPayments: Payment[],
+  ) => {
+    setPreviewMemo(null);
+    setPreviewItems([]);
+    setPreviewOtherMemosDue(undefined);
+    setPreviewPayment(null);
+    setPreviewCustomerStatement({ customer, memos: custMemos, payments: custPayments });
     setPreviewFormat('a4');
     setPreviewAutoDownload(false);
   };
@@ -201,7 +231,12 @@ function MainApp() {
   return (
     <Layout
       activeSection={activeSection}
-      onNavigate={setActiveSection}
+      onNavigate={(section) => {
+        if (section === 'all_memos') {
+          setMemoInitialFilter('all');
+        }
+        setActiveSection(section);
+      }}
       profile={profile}
       lang={lang}
       onToggleLang={handleToggleLang}
@@ -249,6 +284,10 @@ function MainApp() {
               onNavigate={setActiveSection}
               onOpenMemo={handleOpenMemoById}
               onOpenCustomerLedger={handleOpenCustomerLedger}
+              onOpenDueMemos={() => {
+                setMemoInitialFilter('due_partial');
+                setActiveSection('all_memos');
+              }}
             />
           )}
 
@@ -257,6 +296,7 @@ function MainApp() {
               uid={user.uid}
               profile={profile}
               customers={customers}
+              memos={memos}
               nextMemoSeq={(counters.memoSeq ?? 0) + 1}
               lang={lang}
               onMemoCreated={() => {
@@ -264,6 +304,7 @@ function MainApp() {
               }}
               onOpenPreview={handleOpenPreview}
               onProfileUpdated={(updated) => setProfile(updated)}
+              onOpenCustomerLedger={handleOpenCustomerLedger}
             />
           )}
 
@@ -271,10 +312,15 @@ function MainApp() {
             <AllMemosView
               uid={user.uid}
               profile={profile}
+              customers={customers}
               memos={memos}
+              payments={payments}
+              initialFilter={memoInitialFilter}
               lang={lang}
               onDataChanged={() => loadBusinessData(user)}
               onOpenPreview={handleOpenPreview}
+              onOpenPaymentReceipt={handleOpenPaymentReceipt}
+              onOpenCustomerLedger={handleOpenCustomerLedger}
             />
           )}
 
@@ -295,12 +341,15 @@ function MainApp() {
               profile={profile}
               customers={customers}
               memos={memos}
+              payments={payments}
               transactions={transactions}
               initialCustomerId={selectedLedgerCustomerId}
               lang={lang}
               onDataChanged={() => loadBusinessData(user)}
               onOpenMemo={handleOpenMemoById}
+              onOpenMemoPreview={(memo, items, fmt) => handleOpenPreview(memo, items, fmt, false)}
               onOpenPaymentReceipt={handleOpenPaymentReceipt}
+              onOpenCustomerStatement={handleOpenCustomerStatement}
             />
           )}
 
@@ -347,22 +396,77 @@ function MainApp() {
         </>
       )}
 
-      {(previewMemo || previewPayment) && (
-        <MemoPreviewModal
-          profile={profile}
-          memo={previewMemo}
-          items={previewItems}
-          paymentReceipt={previewPayment}
-          initialFormat={previewFormat}
-          autoDownload={previewAutoDownload}
-          lang={lang}
-          onClose={() => {
-            setPreviewMemo(null);
-            setPreviewPayment(null);
-            setPreviewAutoDownload(false);
-          }}
-        />
-      )}
+      {(previewMemo || previewPayment || previewCustomerStatement) && (() => {
+        const previewCust = previewPayment
+          ? customers.find((c) => c.id === previewPayment.customerId) || null
+          : previewMemo
+            ? customers.find((c) => c.id === previewMemo.customerId) || null
+            : null;
+        const computedOtherMemosDue =
+          previewOtherMemosDue !== undefined
+            ? previewOtherMemosDue
+            : previewMemo && previewCust && !previewMemo.isCancelled
+              ? Math.max(0, previewCust.outstandingDue - previewMemo.remainingDue)
+              : 0;
+        return (
+          <MemoPreviewModal
+            profile={profile}
+            memo={previewMemo}
+            items={previewItems}
+            memoPayments={
+              previewMemo
+                ? payments.filter(
+                    (p) => !p.isReversed && p.allocations?.some((a) => a.memoId === previewMemo.id),
+                  )
+                : []
+            }
+            otherMemosDue={computedOtherMemosDue}
+            paymentReceipt={previewPayment}
+            customerStatement={previewCustomerStatement}
+            customer={previewCust}
+            initialFormat={previewFormat}
+            autoDownload={previewAutoDownload}
+            lang={lang}
+            onCollectDue={(m) => {
+              setPreviewMemo(null);
+              setPreviewPayment(null);
+              setPreviewCustomerStatement(null);
+              setQuickInstallmentMemoId(m.id);
+            }}
+            onClose={() => {
+              setPreviewMemo(null);
+              setPreviewPayment(null);
+              setPreviewCustomerStatement(null);
+              setPreviewOtherMemosDue(undefined);
+              setPreviewAutoDownload(false);
+            }}
+          />
+        );
+      })()}
+
+      {quickInstallmentMemoId && (() => {
+        const targetMemo = memos.find((m) => m.id === quickInstallmentMemoId);
+        if (!targetMemo) return null;
+        return (
+          <MemoInstallmentModal
+            uid={user.uid}
+            profile={profile}
+            memo={targetMemo}
+            payments={payments}
+            lang={lang}
+            onClose={() => setQuickInstallmentMemoId(null)}
+            onDataChanged={() => loadBusinessData(user)}
+            onOpenMemoPreview={(m, items, fmt) => {
+              setQuickInstallmentMemoId(null);
+              handleOpenPreview(m, items, fmt, false);
+            }}
+            onOpenPaymentReceipt={(p) => {
+              setQuickInstallmentMemoId(null);
+              handleOpenPaymentReceipt(p);
+            }}
+          />
+        );
+      })()}
     </Layout>
   );
 }

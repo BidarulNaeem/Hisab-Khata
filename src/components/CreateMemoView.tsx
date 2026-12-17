@@ -50,11 +50,19 @@ interface CreateMemoViewProps {
   uid: string;
   profile: BusinessProfile;
   customers: Customer[];
+  memos: Memo[];
   nextMemoSeq: number;
   lang: AppLanguage;
   onMemoCreated: (memo: Memo, items: MemoLineItem[]) => void;
-  onOpenPreview: (memo: Memo, items: MemoLineItem[], format: 'a4' | 'thermal') => void;
+  onOpenPreview: (
+    memo: Memo,
+    items: MemoLineItem[],
+    format: 'a4' | 'thermal',
+    autoDownload?: boolean,
+    otherMemosDue?: number,
+  ) => void;
   onProfileUpdated: (updated: BusinessProfile) => void;
+  onOpenCustomerLedger?: (customerId: string) => void;
 }
 
 function createEmptyRow(): MemoLineItem {
@@ -183,11 +191,13 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
   uid,
   profile,
   customers,
+  memos,
   nextMemoSeq,
   lang,
   onMemoCreated,
   onOpenPreview,
   onProfileUpdated,
+  onOpenCustomerLedger,
 }) => {
   const t = getT(lang);
   const isBn = lang === 'bn';
@@ -673,6 +683,21 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
     [customers, selectedCustomerId],
   );
 
+  const matchedOpenDueMemos = useMemo(() => {
+    if (!matchedCustomer) return [];
+    return memos
+      .filter((m) => m.customerId === matchedCustomer.id && !m.isCancelled && m.remainingDue > 0)
+      .sort((a, b) => a.seqNumber - b.seqNumber);
+  }, [memos, matchedCustomer]);
+
+  const previousDue = roundMoney(Math.max(0, matchedCustomer?.outstandingDue ?? 0));
+  const combinedTotalDue = roundMoney(previousDue + calc.remainingDue);
+
+  const savedCustomer = useMemo(
+    () => (savedResult ? customers.find((c) => c.id === savedResult.memo.customerId) : undefined),
+    [customers, savedResult],
+  );
+
   const buildUnsavedMemoPayload = useCallback((): { memo: Memo; items: MemoLineItem[] } | null => {
     const validItems = items
       .filter((it) => it.name.trim() !== '' || it.unitPrice > 0)
@@ -798,7 +823,7 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
     setSubmitError('');
     const payload = buildUnsavedMemoPayload();
     if (!payload) return;
-    onOpenPreview(payload.memo, payload.items, 'a4');
+    onOpenPreview(payload.memo, payload.items, 'a4', false, previousDue);
   };
 
   return (
@@ -810,15 +835,30 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
             <div>
               <div className="text-sm font-semibold text-emerald-950">
-                {savedResult.memo.memoNumber} saved to Cloud Firestore
+                {savedResult.memo.memoNumber} {isBn ? 'সংরক্ষণ করা হয়েছে' : 'saved to Cloud Firestore'}
               </div>
               <div className="text-xs text-emerald-800 mt-0.5 font-mono-nums">
                 {savedResult.memo.customerName} · {formatMoney(savedResult.memo.grandTotal, currency)} ·{' '}
                 {getStatusLabel(savedResult.memo.paymentStatus, lang)}
+                {savedCustomer && savedCustomer.outstandingDue > 0 && (
+                  <span className="ml-1.5 font-semibold text-rose-700">
+                    · {isBn ? 'ক্রেতার সর্বমোট বাকি:' : 'Customer Total Due:'}{' '}
+                    {formatMoney(savedCustomer.outstandingDue, currency)}
+                  </span>
+                )}
               </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {savedCustomer && onOpenCustomerLedger && (
+              <button
+                type="button"
+                onClick={() => onOpenCustomerLedger(savedCustomer.id)}
+                className="min-h-[40px] px-3 py-1.5 bg-white border border-emerald-300 text-emerald-900 text-xs font-medium rounded-lg hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+              >
+                {isBn ? 'ক্রেতার খাতা' : 'Customer Ledger'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onOpenPreview(savedResult.memo, savedResult.items, 'a4')}
@@ -973,6 +1013,8 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
                   setCustomerName(e.target.value);
                   setShowSuggestions(true);
                 }}
+                onFocus={() => setShowSuggestions(true)}
+                onBlur={() => setTimeout(() => setShowSuggestions(false), 180)}
                 placeholder="Md. Karim Uddin"
                 className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               />
@@ -1016,6 +1058,60 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
               />
             </div>
           </div>
+
+          {/* Previous Due & Combined Balance Alert when customer already owes due */}
+          {matchedCustomer && previousDue > 0 && (
+            <div className="mt-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs sm:text-sm font-semibold text-amber-950">
+                  {isBn
+                    ? `এই ক্রেতার পূর্বের বাকি রয়েছে: ${formatMoney(previousDue, currency)}`
+                    : `Existing Previous Due: ${formatMoney(previousDue, currency)}`}
+                </div>
+                {onOpenCustomerLedger && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCustomerLedger(matchedCustomer.id)}
+                    className="px-2.5 py-1 text-xs font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg cursor-pointer"
+                  >
+                    {isBn ? 'পূর্বের খাতা ও কিস্তি দেখুন' : 'View Customer Ledger'}
+                  </button>
+                )}
+              </div>
+              {matchedOpenDueMemos.length > 0 && (
+                <div className="text-xs text-amber-900 flex flex-wrap gap-x-3 gap-y-1 font-mono-nums">
+                  <span className="font-sans font-medium">
+                    {isBn ? 'বাকি থাকা মেমো:' : 'Open Memos:'}
+                  </span>
+                  {matchedOpenDueMemos.map((om) => (
+                    <span key={om.id}>
+                      {om.memoNumber} ({formatMoney(om.remainingDue, currency)})
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="pt-1.5 border-t border-amber-200/80 grid grid-cols-3 gap-2 text-xs">
+                <div>
+                  <span className="text-amber-800">{isBn ? 'পূর্বের বাকি:' : 'Previous Due:'}</span>{' '}
+                  <strong className="font-mono-nums text-amber-950">
+                    {formatMoney(previousDue, currency)}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-amber-800">{isBn ? 'এই মেমোর বাকি:' : 'This Memo Due:'}</span>{' '}
+                  <strong className="font-mono-nums text-rose-700">
+                    {formatMoney(calc.remainingDue, currency)}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-amber-800">{isBn ? 'সর্বমোট বাকি হবে:' : 'Combined Due:'}</span>{' '}
+                  <strong className="font-mono-nums text-rose-800 underline">
+                    {formatMoney(combinedTotalDue, currency)}
+                  </strong>
+                </div>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Unlimited Product Rows Section */}
@@ -1250,6 +1346,23 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
               </div>
             </div>
 
+            {matchedCustomer && previousDue > 0 && (
+              <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200 text-xs space-y-1">
+                <div className="flex justify-between text-amber-900">
+                  <span>{isBn ? 'পূর্বের বাকি (আগের মেমোসমূহ):' : 'Previous Customer Due:'}</span>
+                  <span className="font-mono-nums font-semibold">{formatMoney(previousDue, currency)}</span>
+                </div>
+                <div className="flex justify-between text-amber-900">
+                  <span>{isBn ? 'নতুন মেমোর বাকি:' : 'New Memo Due:'}</span>
+                  <span className="font-mono-nums font-semibold">{formatMoney(calc.remainingDue, currency)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-rose-800 pt-1 border-t border-amber-200">
+                  <span>{isBn ? 'ক্রেতার সর্বমোট বকেয়া হবে:' : 'Combined Total Due:'}</span>
+                  <span className="font-mono-nums text-sm">{formatMoney(combinedTotalDue, currency)}</span>
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1.5">
                 {t.memo.paymentMethod}
@@ -1355,6 +1468,7 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
             profile={profile}
             memo={offscreenExportData.memo}
             items={offscreenExportData.items}
+            otherMemosDue={previousDue}
             lang={lang}
             pageRefs={offscreenPageRefs}
           />

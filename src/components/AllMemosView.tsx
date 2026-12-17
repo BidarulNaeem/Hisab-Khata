@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Ban,
   Edit3,
   Eye,
+  History,
   Plus,
   Printer,
   Search,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import { getStatusLabel, getT } from '../i18n/translations';
@@ -20,38 +22,59 @@ import {
 import type {
   AppLanguage,
   BusinessProfile,
+  Customer,
   Memo,
   MemoAuditLog,
   MemoLineItem,
+  Payment,
   PaymentStatus,
 } from '../types';
 import { formatDisplayDate } from '../utils/dhakaTime';
-import { calculateMemoTotals, calculateRowTotal, formatMoney } from '../utils/money';
+import { calculateMemoTotals, calculateRowTotal, formatMoney, roundMoney } from '../utils/money';
+import { MemoInstallmentModal } from './MemoInstallmentModal';
 
 interface AllMemosViewProps {
   uid: string;
   profile: BusinessProfile;
+  customers: Customer[];
   memos: Memo[];
+  payments: Payment[];
+  initialFilter?: 'all' | 'due_partial';
   lang: AppLanguage;
   onDataChanged: () => Promise<void>;
   onOpenPreview: (memo: Memo, items: MemoLineItem[], format: 'a4' | 'thermal', autoDownload?: boolean) => void;
+  onOpenPaymentReceipt: (payment: Payment) => void;
+  onOpenCustomerLedger: (customerId: string) => void;
 }
 
 export const AllMemosView: React.FC<AllMemosViewProps> = ({
   uid,
   profile,
+  customers,
   memos,
+  payments,
+  initialFilter = 'all',
   lang,
   onDataChanged,
   onOpenPreview,
+  onOpenPaymentReceipt,
+  onOpenCustomerLedger,
 }) => {
   const t = getT(lang);
+  const isBn = lang === 'bn';
   const currency = profile.defaultCurrency || '৳';
 
   const [search, setSearch] = useState('');
+  const [quickTab, setQuickTab] = useState<'all' | 'due_partial' | 'paid'>(initialFilter);
   const [statusFilter, setStatusFilter] = useState<PaymentStatus | 'all'>('all');
   const [dateFilter, setDateFilter] = useState('');
   const [loadingMemoId, setLoadingMemoId] = useState<string | null>(null);
+  const [installmentMemoId, setInstallmentMemoId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQuickTab(initialFilter);
+    setStatusFilter('all');
+  }, [initialFilter]);
 
   // Correction Modal
   const [editingMemo, setEditingMemo] = useState<Memo | null>(null);
@@ -70,9 +93,48 @@ export const AllMemosView: React.FC<AllMemosViewProps> = ({
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
 
+  const customerById = useMemo(() => {
+    const map = new Map<string, Customer>();
+    for (const c of customers) {
+      map.set(c.id, c);
+    }
+    return map;
+  }, [customers]);
+
+  const installmentCountByMemo = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of payments) {
+      if (p.isReversed) continue;
+      for (const a of p.allocations ?? []) {
+        if (a.allocatedAmount > 0) {
+          map.set(a.memoId, (map.get(a.memoId) ?? 0) + 1);
+        }
+      }
+    }
+    return map;
+  }, [payments]);
+
+  const duePartialSummary = useMemo(() => {
+    const list = memos.filter((m) => !m.isCancelled && m.remainingDue > 0);
+    const totalDue = roundMoney(list.reduce((s, m) => s + Number(m.remainingDue || 0), 0));
+    return { count: list.length, totalDue };
+  }, [memos]);
+
+  const paidCount = useMemo(
+    () => memos.filter((m) => !m.isCancelled && m.remainingDue === 0).length,
+    [memos],
+  );
+
+  const installmentMemo = useMemo(
+    () => (installmentMemoId ? memos.find((m) => m.id === installmentMemoId) || null : null),
+    [memos, installmentMemoId],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return memos.filter((m) => {
+      if (quickTab === 'due_partial' && (m.isCancelled || m.remainingDue <= 0)) return false;
+      if (quickTab === 'paid' && (m.isCancelled || m.remainingDue > 0)) return false;
       if (statusFilter !== 'all' && m.paymentStatus !== statusFilter) return false;
       if (dateFilter && m.memoDate !== dateFilter) return false;
       if (!q) return true;
@@ -82,7 +144,7 @@ export const AllMemosView: React.FC<AllMemosViewProps> = ({
         m.customerPhone.toLowerCase().includes(q)
       );
     });
-  }, [memos, search, statusFilter, dateFilter]);
+  }, [memos, quickTab, search, statusFilter, dateFilter]);
 
   const handleOpenMemo = async (memo: Memo, format: 'a4' | 'thermal', autoDownload = false) => {
     setLoadingMemoId(memo.id);
@@ -187,9 +249,72 @@ export const AllMemosView: React.FC<AllMemosViewProps> = ({
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-          {t.nav.all_memos} ({memos.length})
-        </h1>
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            {t.nav.all_memos} ({memos.length})
+          </h1>
+          {duePartialSummary.count > 0 && (
+            <p className="text-xs text-slate-500 mt-0.5">
+              {isBn
+                ? `বাকি ও আংশিক মেমো: ${duePartialSummary.count}টি · মোট আদায়যোগ্য বাকি: `
+                : `Due & Partial Memos: ${duePartialSummary.count} · Total Receivable: `}
+              <strong className="font-mono-nums text-rose-700">
+                {formatMoney(duePartialSummary.totalDue, currency)}
+              </strong>
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Quick Filter Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setQuickTab('all');
+            setStatusFilter('all');
+          }}
+          className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
+            quickTab === 'all'
+              ? 'bg-blue-600 text-white border-blue-600'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          {isBn ? `সব মেমো (${memos.length})` : `All Memos (${memos.length})`}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setQuickTab('due_partial');
+            setStatusFilter('all');
+          }}
+          className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer flex items-center gap-1.5 ${
+            quickTab === 'due_partial'
+              ? 'bg-rose-600 text-white border-rose-600'
+              : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+          }`}
+        >
+          <Wallet className="w-3.5 h-3.5" />
+          <span>
+            {isBn
+              ? `বাকি ও আংশিক (${duePartialSummary.count}) · ${formatMoney(duePartialSummary.totalDue, currency)}`
+              : `Due / Partial (${duePartialSummary.count}) · ${formatMoney(duePartialSummary.totalDue, currency)}`}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setQuickTab('paid');
+            setStatusFilter('all');
+          }}
+          className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
+            quickTab === 'paid'
+              ? 'bg-emerald-600 text-white border-emerald-600'
+              : 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+          }`}
+        >
+          {isBn ? `পরিশোধিত (${paidCount})` : `Fully Paid (${paidCount})`}
+        </button>
       </div>
 
       {/* Filters */}
@@ -200,7 +325,11 @@ export const AllMemosView: React.FC<AllMemosViewProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by INV-#, customer name, or phone..."
+            placeholder={
+              isBn
+                ? 'মেমো নম্বর, ক্রেতার নাম বা মোবাইল দিয়ে খুঁজুন...'
+                : 'Search by INV-#, customer name, or phone...'
+            }
             className="w-full min-h-[42px] pl-9 pr-3 bg-white border border-slate-200 rounded-xl text-sm"
           />
         </div>
@@ -218,7 +347,7 @@ export const AllMemosView: React.FC<AllMemosViewProps> = ({
             onChange={(e) => setStatusFilter(e.target.value as PaymentStatus | 'all')}
             className="w-full min-h-[42px] px-3 bg-white border border-slate-200 rounded-xl text-sm"
           >
-            <option value="all">All Statuses</option>
+            <option value="all">{isBn ? 'সকল অবস্থা' : 'All Statuses'}</option>
             <option value="paid">{t.status.paid}</option>
             <option value="partially_paid">{t.status.partially_paid}</option>
             <option value="unpaid">{t.status.unpaid}</option>
@@ -248,81 +377,124 @@ export const AllMemosView: React.FC<AllMemosViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map((m) => (
-                  <tr key={m.id} className={m.isCancelled ? 'bg-slate-50/80 opacity-65' : 'hover:bg-slate-50/70'}>
-                    <td className="py-3 px-4 font-mono-nums font-semibold text-slate-900 whitespace-nowrap">
-                      {m.memoNumber}
-                      {m.revision > 1 && (
-                        <span className="ml-1.5 text-[11px] text-slate-400">v{m.revision}</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
-                      {formatDisplayDate(m.memoDate)}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-medium text-slate-900">{m.customerName}</div>
-                      <div className="text-xs text-slate-500 font-mono-nums">{m.customerPhone}</div>
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono-nums font-medium text-slate-900">
-                      {formatMoney(m.grandTotal, currency)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono-nums text-emerald-700">
-                      {formatMoney(m.netPaid, currency)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono-nums font-semibold text-rose-700">
-                      {formatMoney(m.remainingDue, currency)}
-                    </td>
-                    <td className={`py-3 px-4 text-xs font-semibold whitespace-nowrap ${statusTone(m.paymentStatus)}`}>
-                      {getStatusLabel(m.paymentStatus, lang)}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={loadingMemoId === m.id}
-                          onClick={() => handleOpenMemo(m, 'a4', false)}
-                          title="View / Print A4"
-                          className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={loadingMemoId === m.id}
-                          onClick={() => handleOpenMemo(m, 'a4', true)}
-                          title="Download PDF"
-                          className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
-                        >
-                          <Printer className="w-4 h-4" />
-                        </button>
-                        {!m.isCancelled && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={loadingMemoId === m.id}
-                              onClick={() => openCorrection(m)}
-                              title="Authorized Correction"
-                              className="p-2 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg cursor-pointer"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCancelTarget(m);
-                                setCancelReason('');
-                              }}
-                              title="Cancel Memo"
-                              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                            >
-                              <Ban className="w-4 h-4" />
-                            </button>
-                          </>
+                {filtered.map((m) => {
+                  const instCount = installmentCountByMemo.get(m.id) ?? 0;
+                  const cust = customerById.get(m.customerId);
+                  const hasOtherDue = cust && cust.outstandingDue > m.remainingDue;
+                  return (
+                    <tr key={m.id} className={m.isCancelled ? 'bg-slate-50/80 opacity-65' : 'hover:bg-slate-50/70'}>
+                      <td className="py-3 px-4 font-mono-nums font-semibold text-slate-900 whitespace-nowrap">
+                        {m.memoNumber}
+                        {m.revision > 1 && (
+                          <span className="ml-1.5 text-[11px] text-slate-400">v{m.revision}</span>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
+                        {formatDisplayDate(m.memoDate)}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-slate-900">{m.customerName}</div>
+                        <div className="text-xs text-slate-500 font-mono-nums">{m.customerPhone}</div>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-nums font-medium text-slate-900">
+                        {formatMoney(m.grandTotal, currency)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-nums text-emerald-700">
+                        <div>{formatMoney(m.netPaid, currency)}</div>
+                        {instCount > 0 && (
+                          <div className="text-[10px] text-slate-500 font-sans">
+                            {isBn ? `${instCount} বার জমা` : `${instCount} ${instCount === 1 ? 'pmt' : 'pmts'}`}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-nums font-semibold text-rose-700">
+                        <div>{formatMoney(m.remainingDue, currency)}</div>
+                        {hasOtherDue && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenCustomerLedger(m.customerId)}
+                            className="text-[10px] font-sans font-semibold text-blue-700 hover:underline cursor-pointer"
+                            title={isBn ? 'ক্রেতার সর্বমোট বাকি দেখুন' : 'View combined customer due'}
+                          >
+                            {isBn ? 'মোট বাকি:' : 'Total:'} {formatMoney(cust.outstandingDue, currency)}
+                          </button>
+                        )}
+                      </td>
+                      <td className={`py-3 px-4 text-xs font-semibold whitespace-nowrap ${statusTone(m.paymentStatus)}`}>
+                        {getStatusLabel(m.paymentStatus, lang)}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          {!m.isCancelled && m.remainingDue > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setInstallmentMemoId(m.id)}
+                              title={isBn ? 'বাকি / কিস্তি জমা নিন' : 'Collect Due / Installment'}
+                              className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1 cursor-pointer mr-1"
+                            >
+                              <Wallet className="w-3.5 h-3.5" />
+                              <span>{isBn ? 'জমা / কিস্তি' : 'Collect'}</span>
+                            </button>
+                          ) : (
+                            !m.isCancelled && (
+                              <button
+                                type="button"
+                                onClick={() => setInstallmentMemoId(m.id)}
+                                title={isBn ? 'কিস্তির হিসাব দেখুন' : 'Installment History'}
+                                className="px-2 py-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 text-xs font-medium rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <History className="w-3.5 h-3.5" />
+                                <span className="hidden xl:inline">{isBn ? 'হিসাব' : 'Ledger'}</span>
+                              </button>
+                            )
+                          )}
+                          <button
+                            type="button"
+                            disabled={loadingMemoId === m.id}
+                            onClick={() => handleOpenMemo(m, 'a4', false)}
+                            title="View / Print A4"
+                            className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={loadingMemoId === m.id}
+                            onClick={() => handleOpenMemo(m, 'a4', true)}
+                            title="Download PDF"
+                            className="p-2 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </button>
+                          {!m.isCancelled && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={loadingMemoId === m.id}
+                                onClick={() => openCorrection(m)}
+                                title="Authorized Correction"
+                                className="p-2 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg cursor-pointer"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCancelTarget(m);
+                                  setCancelReason('');
+                                }}
+                                title="Cancel Memo"
+                                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                              >
+                                <Ban className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -556,6 +728,23 @@ export const AllMemosView: React.FC<AllMemosViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+      {/* Memo Due / Installment Reconciliation Modal */}
+      {installmentMemo && (
+        <MemoInstallmentModal
+          uid={uid}
+          profile={profile}
+          memo={installmentMemo}
+          payments={payments}
+          lang={lang}
+          onClose={() => setInstallmentMemoId(null)}
+          onDataChanged={onDataChanged}
+          onOpenMemoPreview={(m, items, fmt) => {
+            setInstallmentMemoId(null);
+            onOpenPreview(m, items, fmt, false);
+          }}
+          onOpenPaymentReceipt={onOpenPaymentReceipt}
+        />
       )}
     </div>
   );

@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { BookUser, Edit3, Plus, Search, Trash2, X } from 'lucide-react';
+import { BookUser, Edit3, Plus, Search, Trash2, Wallet, X } from 'lucide-react';
 import { getT } from '../i18n/translations';
 import { createOrUpdateCustomer, deleteEmptyCustomer } from '../services/firestoreService';
 import type { AppLanguage, BusinessProfile, Customer } from '../types';
-import { formatMoney } from '../utils/money';
+import { formatMoney, roundMoney } from '../utils/money';
 
 interface CustomersViewProps {
   uid: string;
@@ -23,8 +23,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   onOpenLedger,
 }) => {
   const t = getT(lang);
+  const isBn = lang === 'bn';
   const currency = profile.defaultCurrency || '৳';
   const [search, setSearch] = useState('');
+  const [onlyDue, setOnlyDue] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
 
@@ -35,16 +37,24 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const dueSummary = useMemo(() => {
+    const dueList = customers.filter((c) => c.outstandingDue > 0);
+    const totalDue = roundMoney(dueList.reduce((s, c) => s + Number(c.outstandingDue || 0), 0));
+    return { count: dueList.length, totalDue };
+  }, [customers]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return customers;
-    return customers.filter(
-      (c) =>
+    return customers.filter((c) => {
+      if (onlyDue && c.outstandingDue <= 0) return false;
+      if (!q) return true;
+      return (
         c.name.toLowerCase().includes(q) ||
         c.phone.toLowerCase().includes(q) ||
-        (c.address || '').toLowerCase().includes(q),
-    );
-  }, [customers, search]);
+        (c.address || '').toLowerCase().includes(q)
+      );
+    });
+  }, [customers, search, onlyDue]);
 
   const openAdd = () => {
     setEditing(null);
@@ -108,6 +118,16 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
             {t.nav.customers} ({customers.length})
           </h1>
+          {dueSummary.count > 0 && (
+            <p className="text-xs text-slate-500 mt-0.5">
+              {isBn
+                ? `বাকি থাকা ক্রেতা: ${dueSummary.count} জন · সর্বমোট পাওনা: `
+                : `Customers with Due: ${dueSummary.count} · Total Receivable: `}
+              <strong className="font-mono-nums text-rose-700">
+                {formatMoney(dueSummary.totalDue, currency)}
+              </strong>
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -115,7 +135,38 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           className="min-h-[42px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
-          <span>Add Customer</span>
+          <span>{isBn ? 'নতুন ক্রেতা যোগ করুন' : 'Add Customer'}</span>
+        </button>
+      </div>
+
+      {/* Filter Tabs + Search */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOnlyDue(false)}
+          className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl border cursor-pointer ${
+            !onlyDue
+              ? 'bg-blue-600 text-white border-blue-600'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          {isBn ? `সব ক্রেতা (${customers.length})` : `All Customers (${customers.length})`}
+        </button>
+        <button
+          type="button"
+          onClick={() => setOnlyDue(true)}
+          className={`min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl border inline-flex items-center gap-1.5 cursor-pointer ${
+            onlyDue
+              ? 'bg-rose-600 text-white border-rose-600'
+              : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+          }`}
+        >
+          <Wallet className="w-3.5 h-3.5" />
+          <span>
+            {isBn
+              ? `বাকি থাকা ক্রেতা (${dueSummary.count}) · ${formatMoney(dueSummary.totalDue, currency)}`
+              : `With Due (${dueSummary.count}) · ${formatMoney(dueSummary.totalDue, currency)}`}
+          </span>
         </button>
       </div>
 
@@ -126,7 +177,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search customer by name, phone, or address..."
+          placeholder={
+            isBn
+              ? 'নাম, মোবাইল বা ঠিকানা দিয়ে ক্রেতা খুঁজুন...'
+              : 'Search customer by name, phone, or address...'
+          }
           className="w-full min-h-[44px] pl-10 pr-4 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
         />
       </div>
@@ -140,12 +195,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-4">Customer</th>
-                  <th className="py-3 px-4">Phone</th>
-                  <th className="py-3 px-4 text-right">Memos</th>
-                  <th className="py-3 px-4 text-right">Total Sales</th>
-                  <th className="py-3 px-4 text-right">Total Paid</th>
-                  <th className="py-3 px-4 text-right">Outstanding Due</th>
+                  <th className="py-3 px-4">{isBn ? 'ক্রেতা' : 'Customer'}</th>
+                  <th className="py-3 px-4">{isBn ? 'মোবাইল' : 'Phone'}</th>
+                  <th className="py-3 px-4 text-right">{isBn ? 'মেমো' : 'Memos'}</th>
+                  <th className="py-3 px-4 text-right">{isBn ? 'মোট বিক্রি' : 'Total Sales'}</th>
+                  <th className="py-3 px-4 text-right">{isBn ? 'মোট জমা' : 'Total Paid'}</th>
+                  <th className="py-3 px-4 text-right">{isBn ? 'মোট বাকি' : 'Outstanding Due'}</th>
                   <th className="py-3 px-4 text-right">{t.common.actions}</th>
                 </tr>
               </thead>
@@ -172,10 +227,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenLedger(c.id)}
-                          className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                          className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1 cursor-pointer ${
+                            c.outstandingDue > 0
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'text-blue-700 hover:bg-blue-50'
+                          }`}
                         >
                           <BookUser className="w-3.5 h-3.5" />
-                          <span>Ledger</span>
+                          <span>{isBn ? 'হিসাব / খাতা' : 'Ledger'}</span>
                         </button>
                         <button
                           type="button"

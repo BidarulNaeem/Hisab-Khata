@@ -682,6 +682,7 @@ export interface CollectPaymentInput {
   reference: string;
   notes: string;
   allocations: { memoId: string; amount: number }[];
+  targetMemoOnly?: boolean;
 }
 
 export async function collectPaymentAtomic(
@@ -741,8 +742,28 @@ export async function collectPaymentAtomic(
 
       const custData = custSnap.data();
       const currentOutstanding = toNonNeg(Number(custData.outstandingDue ?? 0));
-      const netAmount = currentOutstanding > 0 ? roundMoney(Math.min(amountTendered, currentOutstanding)) : amountTendered;
-      const changeAmount = currentOutstanding > 0 ? roundMoney(Math.max(0, amountTendered - currentOutstanding)) : 0;
+
+      let eligibleAllocDue = 0;
+      for (const entry of allocMemoSnaps) {
+        if (!entry.snap.exists()) continue;
+        const m = entry.snap.data() as Memo;
+        if (!m.isCancelled && m.remainingDue > 0) {
+          eligibleAllocDue = roundMoney(eligibleAllocDue + Math.min(entry.requested, m.remainingDue));
+        }
+      }
+
+      if (input.targetMemoOnly && eligibleAllocDue <= 0) {
+        throw new Error('Selected memo has no remaining due balance.');
+      }
+
+      const maxCreditable = input.targetMemoOnly
+        ? eligibleAllocDue
+        : currentOutstanding > 0
+          ? currentOutstanding
+          : amountTendered;
+
+      const netAmount = maxCreditable > 0 ? roundMoney(Math.min(amountTendered, maxCreditable)) : amountTendered;
+      const changeAmount = maxCreditable > 0 ? roundMoney(Math.max(0, amountTendered - maxCreditable)) : 0;
 
       // Apply invoice allocations
       const finalAllocations: PaymentAllocation[] = [];
