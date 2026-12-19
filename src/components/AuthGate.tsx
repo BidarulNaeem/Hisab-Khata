@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  applyActionCode,
+  confirmPasswordReset,
   createUserWithEmailAndPassword,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
+  verifyPasswordResetCode,
   type User,
 } from 'firebase/auth';
 import {
@@ -118,6 +121,32 @@ function mapAuthError(err: unknown, lang: AppLanguage): { message: string; showP
   };
 }
 
+async function sendVerificationSafe(user: User): Promise<void> {
+  const continueUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : '';
+  if (continueUrl) {
+    try {
+      await sendEmailVerification(user, { url: continueUrl, handleCodeInApp: false });
+      return;
+    } catch {
+      // Fallback if the current preview domain is not yet in Firebase Authorized Domains
+    }
+  }
+  await sendEmailVerification(user);
+}
+
+async function sendResetSafe(targetEmail: string): Promise<void> {
+  const continueUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : '';
+  if (continueUrl) {
+    try {
+      await sendPasswordResetEmail(auth, targetEmail, { url: continueUrl, handleCodeInApp: false });
+      return;
+    } catch {
+      // Fallback if the current preview domain is not yet in Firebase Authorized Domains
+    }
+  }
+  await sendPasswordResetEmail(auth, targetEmail);
+}
+
 export const AuthGate: React.FC<AuthGateProps> = ({
   lang,
   onToggleLang,
@@ -140,11 +169,116 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [notice, setNotice] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
 
+  // In-app Firebase email action handler (?mode=verifyEmail|resetPassword&oobCode=...)
+  const [actionState, setActionState] = useState<
+    | null
+    | { type: 'verifying' }
+    | { type: 'verified' }
+    | { type: 'action_error'; message: string }
+    | { type: 'reset_form'; oobCode: string; email: string }
+  >(null);
+  const [newResetPassword, setNewResetPassword] = useState('');
+  const [confirmResetPassword, setConfirmResetPassword] = useState('');
+  const actionHandledRef = useRef(false);
+
   useEffect(() => {
     if (resendCooldown <= 0) return;
     const timer = window.setTimeout(() => setResendCooldown((prev) => prev - 1), 1000);
     return () => window.clearTimeout(timer);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    if (actionHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const actionMode = params.get('mode');
+    const oobCode = params.get('oobCode');
+    if (!actionMode || !oobCode) return;
+    actionHandledRef.current = true;
+
+    const clearUrl = () => {
+      window.history.replaceState({}, '', window.location.pathname);
+    };
+
+    if (actionMode === 'verifyEmail') {
+      setActionState({ type: 'verifying' });
+      applyActionCode(auth, oobCode)
+        .then(async () => {
+          clearUrl();
+          if (auth.currentUser) {
+            await auth.currentUser.reload();
+            if (auth.currentUser.emailVerified) {
+              await auth.currentUser.getIdToken(true);
+              onEmailVerified?.(auth.currentUser);
+              return;
+            }
+          }
+          setActionState({ type: 'verified' });
+        })
+        .catch(() => {
+          clearUrl();
+          setActionState({
+            type: 'action_error',
+            message:
+              lang === 'bn'
+                ? 'ভেরিফিকেশন লিংকটির মেয়াদ শেষ হয়েছে অথবা আগে থেকেই ব্যবহার করা হয়েছে।'
+                : 'This verification link is invalid or has already been used.',
+          });
+        });
+    } else if (actionMode === 'resetPassword') {
+      setActionState({ type: 'verifying' });
+      verifyPasswordResetCode(auth, oobCode)
+        .then((resetEmail) => {
+          setActionState({ type: 'reset_form', oobCode, email: resetEmail });
+        })
+        .catch(() => {
+          clearUrl();
+          setActionState({
+            type: 'action_error',
+            message:
+              lang === 'bn'
+                ? 'পাসওয়ার্ড রিসেট লিংকটির মেয়াদ শেষ হয়ে গেছে। নতুন করে লিংক পাঠান।'
+                : 'This password reset link is invalid or has expired. Please request a new one.',
+          });
+        });
+    }
+  }, [lang, onEmailVerified]);
+
+  const handleConfirmPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (actionState?.type !== 'reset_form') return;
+    setError('');
+    if (newResetPassword.length < 6) {
+      setError(
+        lang === 'bn'
+          ? 'নতুন পাসওয়ার্ড অন্তত ৬ অক্ষরের হতে হবে।'
+          : 'New password must be at least 6 characters.',
+      );
+      return;
+    }
+    if (newResetPassword !== confirmResetPassword) {
+      setError(lang === 'bn' ? 'দুটি পাসওয়ার্ড মেলেনি।' : 'Passwords do not match.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await confirmPasswordReset(auth, actionState.oobCode, newResetPassword);
+      window.history.replaceState({}, '', window.location.pathname);
+      setNewResetPassword('');
+      setConfirmResetPassword('');
+      setActionState(null);
+      setMode('signin');
+      setNotice(
+        lang === 'bn'
+          ? 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে। এখন নতুন পাসওয়ার্ড দিয়ে সাইন ইন করুন।'
+          : 'Password updated successfully. Please sign in with your new password.',
+      );
+    } catch (err) {
+      const mapped = mapAuthError(err, lang);
+      setError(mapped.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const providersUrl = firebaseProjectId
     ? `https://console.firebase.google.com/project/${firebaseProjectId}/authentication/providers`
@@ -152,6 +286,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
+    setActionState(null);
     setError('');
     setNotice('');
     setShowProviderHelp(false);
@@ -203,7 +338,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       const displayName = cleanOwner || cleanShop;
       await updateProfile(cred.user, { displayName });
       try {
-        await sendEmailVerification(cred.user);
+        await sendVerificationSafe(cred.user);
         setNotice(t.auth.verificationSent);
         setResendCooldown(60);
       } catch {
@@ -267,7 +402,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
     setLoading(true);
     try {
-      await sendPasswordResetEmail(auth, cleanEmail);
+      await sendResetSafe(cleanEmail);
       setNotice(t.auth.resetSent);
     } catch (err) {
       const mapped = mapAuthError(err, lang);
@@ -305,7 +440,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     setError('');
     setNotice('');
     try {
-      await sendEmailVerification(unverifiedUser);
+      await sendVerificationSafe(unverifiedUser);
       setNotice(t.auth.verificationSent);
       setResendCooldown(60);
     } catch (err) {
@@ -354,7 +489,112 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       </div>
 
       <main className="max-w-md w-full mx-auto my-6 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs">
-        {unverifiedUser ? (
+        {actionState?.type === 'verifying' ? (
+          <div className="py-8 text-center space-y-3">
+            <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto" />
+            <p className="text-sm font-medium text-slate-700">
+              {lang === 'bn' ? 'আপনার লিংক যাচাই করা হচ্ছে...' : 'Verifying your link...'}
+            </p>
+          </div>
+        ) : actionState?.type === 'verified' ? (
+          <div className="space-y-4">
+            <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <CheckCircle2 className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold text-slate-900">
+              {lang === 'bn' ? 'ইমেইল ভেরিফিকেশন সফল!' : 'Email Verified!'}
+            </h1>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              {lang === 'bn'
+                ? 'আপনার HisabKhata অ্যাকাউন্ট এখন চালু হয়েছে। প্রবেশ করতে সাইন ইন করুন।'
+                : 'Your HisabKhata account is now verified. Sign in to access your business ledger.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => switchMode('signin')}
+              className="w-full min-h-[44px] px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl cursor-pointer"
+            >
+              {t.auth.signIn}
+            </button>
+          </div>
+        ) : actionState?.type === 'action_error' ? (
+          <div className="space-y-4">
+            <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+              <KeyRound className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold text-slate-900">
+              {lang === 'bn' ? 'লিংকটি কার্যকর নয়' : 'Link Invalid or Expired'}
+            </h1>
+            <p className="text-sm text-slate-600 leading-relaxed">{actionState.message}</p>
+            <button
+              type="button"
+              onClick={() => switchMode('signin')}
+              className="w-full min-h-[44px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl cursor-pointer"
+            >
+              {t.auth.backToSignIn}
+            </button>
+          </div>
+        ) : actionState?.type === 'reset_form' ? (
+          <form onSubmit={handleConfirmPasswordReset} className="space-y-3.5" noValidate>
+            <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-2">
+              <KeyRound className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold text-slate-900">
+              {lang === 'bn' ? 'নতুন পাসওয়ার্ড সেট করুন' : 'Set New Password'}
+            </h1>
+            <p className="text-xs text-slate-500 break-all">{actionState.email}</p>
+
+            {error && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                {error}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'bn' ? 'নতুন পাসওয়ার্ড' : 'New Password'}
+              </label>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={newResetPassword}
+                onChange={(e) => setNewResetPassword(e.target.value)}
+                minLength={6}
+                placeholder={t.auth.passwordPlaceholder}
+                required
+                className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t.auth.confirmPassword}
+              </label>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={confirmResetPassword}
+                onChange={(e) => setConfirmResetPassword(e.target.value)}
+                minLength={6}
+                placeholder={t.auth.confirmPasswordPlaceholder}
+                required
+                className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full min-h-[44px] px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl cursor-pointer"
+            >
+              {loading
+                ? lang === 'bn'
+                  ? 'পরিবর্তন হচ্ছে...'
+                  : 'Updating...'
+                : lang === 'bn'
+                  ? 'পাসওয়ার্ড সেভ করুন'
+                  : 'Update Password'}
+            </button>
+          </form>
+        ) : unverifiedUser ? (
           <div>
             <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-4">
               <MailCheck className="w-6 h-6" />
