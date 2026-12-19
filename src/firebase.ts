@@ -1,5 +1,5 @@
 import { initializeApp, type FirebaseOptions } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import appletConfig from '../firebase-applet-config.json';
 import { OperationType, type FirestoreErrorInfo } from './types';
@@ -28,14 +28,14 @@ const resolvedConfig: AppletFirebaseConfig = {
   firestoreDatabaseId: envOverride.firestoreDatabaseId ?? appletConfig.firestoreDatabaseId,
 };
 
+export const firebaseProjectId = resolvedConfig.projectId || '';
+
 const app = initializeApp(resolvedConfig);
 export const db = resolvedConfig.firestoreDatabaseId
   ? getFirestore(app, resolvedConfig.firestoreDatabaseId)
   : getFirestore(app);
 
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 let connectionTested = false;
 

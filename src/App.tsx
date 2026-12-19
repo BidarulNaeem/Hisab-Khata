@@ -42,6 +42,11 @@ import type {
 function MainApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [pendingSignupProfile, setPendingSignupProfile] = useState<{
+    businessName: string;
+    ownerName: string;
+  } | null>(null);
   const [lang, setLang] = useState<AppLanguage>('en');
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [selectedLedgerCustomerId, setSelectedLedgerCustomerId] = useState<string | null>(null);
@@ -80,57 +85,68 @@ function MainApp() {
     testConnection();
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
+      setEmailVerified(Boolean(firebaseUser?.emailVerified));
+      if (!firebaseUser) {
+        setPendingSignupProfile(null);
+      }
       setAuthReady(true);
     });
     return unsub;
   }, []);
 
-  const loadBusinessData = useCallback(async (currentUser: User) => {
-    setLoadingData(true);
-    setDataError('');
-    try {
-      const prof = await ensureBusinessProfile(
-        currentUser.uid,
-        currentUser.email,
-        currentUser.displayName,
-      );
-      setProfile(prof);
-      if (prof.language === 'bn' || prof.language === 'en') {
-        setLang(prof.language);
-      }
-
-      const [cCounters, cCustomers, cMemos, cPayments, cTrx] = await Promise.all([
-        fetchCounters(currentUser.uid),
-        fetchAllCustomers(currentUser.uid),
-        fetchAllMemos(currentUser.uid),
-        fetchAllPayments(currentUser.uid),
-        fetchAllTransactions(currentUser.uid),
-      ]);
-
-      setCounters(cCounters);
-      setCustomers(cCustomers);
-      setMemos(cMemos);
-      setPayments(cPayments);
-      setTransactions(cTrx);
-    } catch (err) {
-      let msg = err instanceof Error ? err.message : 'Failed to load business data.';
+  const loadBusinessData = useCallback(
+    async (
+      currentUser: User,
+      signupInfo?: { businessName: string; ownerName: string } | null,
+    ) => {
+      setLoadingData(true);
+      setDataError('');
       try {
-        const parsed = JSON.parse(msg);
-        if (parsed?.error) msg = parsed.error;
-      } catch {
-        // Ignore
+        const prof = await ensureBusinessProfile(
+          currentUser.uid,
+          currentUser.email,
+          signupInfo?.ownerName || currentUser.displayName,
+          signupInfo?.businessName || null,
+        );
+        setProfile(prof);
+        if (prof.language === 'bn' || prof.language === 'en') {
+          setLang(prof.language);
+        }
+
+        const [cCounters, cCustomers, cMemos, cPayments, cTrx] = await Promise.all([
+          fetchCounters(currentUser.uid),
+          fetchAllCustomers(currentUser.uid),
+          fetchAllMemos(currentUser.uid),
+          fetchAllPayments(currentUser.uid),
+          fetchAllTransactions(currentUser.uid),
+        ]);
+
+        setCounters(cCounters);
+        setCustomers(cCustomers);
+        setMemos(cMemos);
+        setPayments(cPayments);
+        setTransactions(cTrx);
+      } catch (err) {
+        let msg = err instanceof Error ? err.message : 'Failed to load business data.';
+        try {
+          const parsed = JSON.parse(msg);
+          if (parsed?.error) msg = parsed.error;
+        } catch {
+          // Ignore
+        }
+        setDataError(msg);
+      } finally {
+        setLoadingData(false);
       }
-      setDataError(msg);
-    } finally {
-      setLoadingData(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
-    if (authReady && user) {
-      loadBusinessData(user);
+    if (authReady && user && emailVerified) {
+      loadBusinessData(user, pendingSignupProfile);
     }
-  }, [authReady, user, loadBusinessData]);
+  }, [authReady, user, emailVerified, pendingSignupProfile, loadBusinessData]);
 
   const handleToggleLang = async (nextLang: AppLanguage) => {
     setLang(nextLang);
@@ -224,8 +240,19 @@ function MainApp() {
     );
   }
 
-  if (!user) {
-    return <AuthGate lang={lang} onToggleLang={handleToggleLang} />;
+  if (!user || !emailVerified) {
+    return (
+      <AuthGate
+        lang={lang}
+        onToggleLang={handleToggleLang}
+        unverifiedUser={user && !emailVerified ? user : null}
+        onPendingProfile={(info) => setPendingSignupProfile(info)}
+        onEmailVerified={(verifiedUser) => {
+          setUser(verifiedUser);
+          setEmailVerified(true);
+        }}
+      />
+    );
   }
 
   return (

@@ -47,15 +47,22 @@ export function sanitizeStr(val: string | undefined | null, maxLen: number): str
   return (val ?? '').trim().slice(0, maxLen);
 }
 
-export function defaultBusinessProfile(uid: string, email?: string | null, displayName?: string | null): BusinessProfile {
+export function defaultBusinessProfile(
+  uid: string,
+  email?: string | null,
+  displayName?: string | null,
+  businessNameOverride?: string | null,
+): BusinessProfile {
+  const cleanOverride = sanitizeStr(businessNameOverride, 120);
+  const cleanDisplay = sanitizeStr(displayName, 100);
   return {
     ownerId: uid,
-    businessName: displayName ? `${displayName}'s Shop` : 'My Business',
+    businessName: cleanOverride || (cleanDisplay ? cleanDisplay : 'My Business'),
     logoDataUrl: '',
     address: '',
     phone: '',
     email: sanitizeStr(email, 120),
-    signatureName: sanitizeStr(displayName, 100) || 'Authorized Signatory',
+    signatureName: cleanDisplay || cleanOverride || 'Authorized Signatory',
     invoiceFooter: 'Thank you for your business!',
     termsAndConditions: 'Goods once sold will not be taken back without valid memo.',
     defaultCurrency: '৳',
@@ -70,6 +77,7 @@ export async function ensureBusinessProfile(
   uid: string,
   email?: string | null,
   displayName?: string | null,
+  businessNameOverride?: string | null,
 ): Promise<BusinessProfile> {
   const path = `businesses/${uid}`;
   try {
@@ -78,7 +86,7 @@ export async function ensureBusinessProfile(
     if (snap.exists()) {
       return snap.data() as BusinessProfile;
     }
-    const initial = defaultBusinessProfile(uid, email, displayName);
+    const initial = defaultBusinessProfile(uid, email, displayName, businessNameOverride);
     await setDoc(ref, {
       ...initial,
       createdAt: serverTimestamp(),
