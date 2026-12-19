@@ -57,12 +57,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   );
 
   const report: ReportSummaryPayload = useMemo(() => {
+    const cancelledMemoIds = new Set(memos.filter((m) => m.isCancelled).map((m) => m.id));
     const periodMemos = memos.filter(
       (m) => !m.isCancelled && m.memoDate >= range.from && m.memoDate <= range.to,
     );
-    const periodPayments = payments.filter(
-      (p) => !p.isReversed && p.paymentDate >= range.from && p.paymentDate <= range.to,
-    );
+    const periodPayments = payments
+      .filter((p) => !p.isReversed && p.paymentDate >= range.from && p.paymentDate <= range.to)
+      .map((p) => {
+        const allocs = p.allocations ?? [];
+        if (allocs.length === 0) return p;
+        const cancelledAllocated = allocs
+          .filter((a) => cancelledMemoIds.has(a.memoId))
+          .reduce((s, a) => s + Number(a.allocatedAmount || 0), 0);
+        if (cancelledAllocated <= 0) return p;
+        const netAmount = roundMoney(Math.max(0, Number(p.netAmount || 0) - cancelledAllocated));
+        if (netAmount <= 0) return null;
+        return { ...p, netAmount };
+      })
+      .filter((p): p is Payment => p !== null);
 
     const totalSales = roundMoney(periodMemos.reduce((s, m) => s + m.grandTotal, 0));
     const totalReceived = roundMoney(periodPayments.reduce((s, p) => s + p.netAmount, 0));

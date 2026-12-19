@@ -920,6 +920,25 @@ export async function cancelMemoAtomic(
 ): Promise<void> {
   const path = `businesses/${uid}/memos/${memoId}`;
   try {
+    // Pre-fetch candidate payment IDs linked strictly to this memo
+    // (single-field ownerId query satisfies rules without needing a composite index)
+    const payQuerySnap = await getDocs(
+      query(
+        collection(db, 'businesses', uid, 'payments'),
+        where('ownerId', '==', uid),
+        limit(500),
+      ),
+    );
+    const candidatePaymentIds: string[] = [];
+    for (const d of payQuerySnap.docs) {
+      const p = d.data() as Payment;
+      if (p.isReversed) continue;
+      const allocs = p.allocations ?? [];
+      if (allocs.length > 0 && allocs.every((a) => a.memoId === memoId)) {
+        candidatePaymentIds.push(d.id);
+      }
+    }
+
     await runTransaction(db, async (tx) => {
       const memoRef = doc(db, 'businesses', uid, 'memos', memoId);
       const countersRef = doc(db, 'businesses', uid, 'meta', 'counters');
@@ -933,6 +952,14 @@ export async function cancelMemoAtomic(
       const custSnap = await tx.get(custRef);
       const countersSnap = await tx.get(countersRef);
 
+      // Read candidate payments inside transaction before any writes
+      const paySnaps: { ref: DocumentReference; snap: DocumentSnapshot }[] = [];
+      for (const pid of candidatePaymentIds) {
+        const pRef = doc(db, 'businesses', uid, 'payments', pid);
+        const pSnap = await tx.get(pRef);
+        paySnaps.push({ ref: pRef, snap: pSnap });
+      }
+
       const prevCounters = countersSnap.exists()
         ? (countersSnap.data() as BusinessCounters)
         : { ownerId: uid, memoSeq: 0, trxSeq: 0, paySeq: 0 };
@@ -941,6 +968,7 @@ export async function cancelMemoAtomic(
       const finalTrxSeq = memo.netPaid > 0 ? corrTrxSeq + 1 : corrTrxSeq;
       const nowDhaka = getDhakaDateTimeString();
       const todayISO = getDhakaTodayISO();
+      const safeReason = sanitizeStr(reason, 300) || 'Cancelled by owner';
 
       if (custSnap.exists()) {
         const c = custSnap.data();
@@ -957,6 +985,20 @@ export async function cancelMemoAtomic(
         });
       }
 
+      for (const entry of paySnaps) {
+        if (!entry.snap.exists()) continue;
+        const p = entry.snap.data() as Payment;
+        if (p.isReversed) continue;
+        const allocs = p.allocations ?? [];
+        if (allocs.length > 0 && allocs.every((a) => a.memoId === memoId)) {
+          tx.update(entry.ref, {
+            isReversed: true,
+            notes: `${p.notes || ''} [Cancelled ${memo.memoNumber}: ${safeReason}]`.trim().slice(0, 500),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
       tx.update(countersRef, {
         trxSeq: finalTrxSeq,
         updatedAt: serverTimestamp(),
@@ -967,7 +1009,7 @@ export async function cancelMemoAtomic(
         paymentStatus: 'cancelled',
         remainingDue: 0,
         revision: memo.revision + 1,
-        correctionReason: sanitizeStr(reason, 300) || 'Cancelled by owner',
+        correctionReason: safeReason,
         updatedAt: serverTimestamp(),
       });
 
@@ -976,7 +1018,7 @@ export async function cancelMemoAtomic(
         memoId,
         memoNumber: memo.memoNumber,
         action: 'cancelled',
-        reason: sanitizeStr(reason, 300) || 'Cancelled by owner',
+        reason: safeReason,
         previousGrandTotal: memo.grandTotal,
         newGrandTotal: 0,
         previousRemainingDue: memo.remainingDue,

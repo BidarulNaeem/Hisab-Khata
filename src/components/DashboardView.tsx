@@ -43,14 +43,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const metrics = useMemo(() => {
     const activeMemos = memos.filter((m) => !m.isCancelled);
-    const activePayments = payments.filter((p) => !p.isReversed);
+    const cancelledMemoIds = new Set(memos.filter((m) => m.isCancelled).map((m) => m.id));
+    const inactivePaymentIds = new Set<string>();
+
+    const effectivePayments = payments
+      .map((p) => {
+        if (p.isReversed) {
+          inactivePaymentIds.add(p.id);
+          return null;
+        }
+        const allocs = p.allocations ?? [];
+        if (allocs.length === 0) {
+          return { payment: p, effectiveAmount: Number(p.netAmount || 0) };
+        }
+        const cancelledAllocated = allocs
+          .filter((a) => cancelledMemoIds.has(a.memoId))
+          .reduce((s, a) => s + Number(a.allocatedAmount || 0), 0);
+        const effectiveAmount = roundMoney(Math.max(0, Number(p.netAmount || 0) - cancelledAllocated));
+        if (effectiveAmount <= 0) {
+          inactivePaymentIds.add(p.id);
+          return null;
+        }
+        return { payment: p, effectiveAmount };
+      })
+      .filter((entry): entry is { payment: Payment; effectiveAmount: number } => entry !== null);
 
     // IMPORTANT ACCOUNTING RULE:
     // Sales calculated from active memos only (grandTotal)
-    // Cash collections calculated from active payments only (netAmount) - never double-counted
-    // Outstanding balances calculated separately from customer/memo dues
+    // Cash collections calculated from active payments only (effective netAmount) - never double-counted
+    // Outstanding balances calculated separately from active customer/memo dues
     const totalSales = roundMoney(activeMemos.reduce((acc, m) => acc + Number(m.grandTotal || 0), 0));
-    const totalReceived = roundMoney(activePayments.reduce((acc, p) => acc + Number(p.netAmount || 0), 0));
+    const totalReceived = roundMoney(
+      effectivePayments.reduce((acc, entry) => acc + entry.effectiveAmount, 0),
+    );
     const totalOutstandingDue = roundMoney(
       customers.reduce((acc, c) => acc + Number(c.outstandingDue || 0), 0),
     );
@@ -60,9 +85,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const todaysNewDue = roundMoney(todaysMemos.reduce((acc, m) => acc + Number(m.remainingDue || 0), 0));
 
     const todaysCollections = roundMoney(
-      activePayments
-        .filter((p) => p.paymentDate === todayISO)
-        .reduce((acc, p) => acc + Number(p.netAmount || 0), 0),
+      effectivePayments
+        .filter((entry) => entry.payment.paymentDate === todayISO)
+        .reduce((acc, entry) => acc + entry.effectiveAmount, 0),
     );
 
     // 14-day series for charts
@@ -83,7 +108,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       date: d,
       label: d.slice(8, 10),
       value: roundMoney(
-        activePayments.filter((p) => p.paymentDate === d).reduce((s, p) => s + p.netAmount, 0),
+        effectivePayments
+          .filter((entry) => entry.payment.paymentDate === d)
+          .reduce((s, entry) => s + entry.effectiveAmount, 0),
       ),
     }));
 
@@ -92,6 +119,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const unpaidCount = activeMemos.filter((m) => m.paymentStatus === 'unpaid').length;
 
     return {
+      activeMemos,
+      cancelledMemoIds,
+      inactivePaymentIds,
       totalSales,
       totalReceived,
       totalOutstandingDue,
@@ -117,8 +147,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [customers],
   );
 
-  const recentMemos = useMemo(() => memos.slice(0, 6), [memos]);
-  const recentTransactions = useMemo(() => transactions.slice(0, 6), [transactions]);
+  const recentMemos = useMemo(() => metrics.activeMemos.slice(0, 6), [metrics.activeMemos]);
+  const recentTransactions = useMemo(
+    () =>
+      transactions
+        .filter((trx) => {
+          if (trx.transactionType === 'payment_reversal') return false;
+          if (trx.relatedMemoId && metrics.cancelledMemoIds.has(trx.relatedMemoId)) return false;
+          if (trx.relatedPaymentId && metrics.inactivePaymentIds.has(trx.relatedPaymentId)) return false;
+          return true;
+        })
+        .slice(0, 6),
+    [transactions, metrics.cancelledMemoIds, metrics.inactivePaymentIds],
+  );
 
   const maxSalesBar = Math.max(1, ...metrics.salesSeries.map((s) => s.value));
   const maxCollBar = Math.max(1, ...metrics.collectionSeries.map((s) => s.value));
