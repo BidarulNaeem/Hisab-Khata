@@ -4,7 +4,6 @@ import {
   Building2,
   CheckCircle2,
   Download,
-  Eye,
   ImageDown,
   ImagePlus,
   Plus,
@@ -34,7 +33,7 @@ import type {
   MemoLineItem,
   PaymentMethod,
 } from '../types';
-import { getDhakaDateTimeString, getDhakaTodayISO } from '../utils/dhakaTime';
+import { getDhakaTodayISO } from '../utils/dhakaTime';
 import { compressLogoToDataUrl } from '../utils/logoImage';
 import {
   calculateMemoTotals,
@@ -230,7 +229,11 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
   const [idempotencyKey, setIdempotencyKey] = useState(() => createId('idemp'));
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
-  const [savedResult, setSavedResult] = useState<{ memo: Memo; items: MemoLineItem[] } | null>(null);
+  const [savedResult, setSavedResult] = useState<{
+    memo: Memo;
+    items: MemoLineItem[];
+    otherMemosDue: number;
+  } | null>(null);
   const [draftStatus, setDraftStatus] = useState<string>('');
   const [deleteConfirmIndex, setDeleteConfirmIndex] = useState<number | null>(null);
   const [draftLoaded, setDraftLoaded] = useState(false);
@@ -238,6 +241,7 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
   const [offscreenExportData, setOffscreenExportData] = useState<{
     memo: Memo;
     items: MemoLineItem[];
+    otherMemosDue: number;
     type: 'pdf' | 'png';
   } | null>(null);
 
@@ -308,6 +312,7 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
   const rateInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
   const pendingFocusIndex = useRef<number | null>(null);
   const offscreenPageRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const savedBannerRef = useRef<HTMLDivElement | null>(null);
 
   // Load saved draft on mount (localStorage first, then Firestore if local empty)
   useEffect(() => {
@@ -664,9 +669,13 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
         total: roundMoney(it.quantity * it.unitPrice),
       }));
 
-      setSavedResult({ memo, items: savedItems });
+      const previousDueAtSave = previousDue;
+      setSavedResult({ memo, items: savedItems, otherMemosDue: previousDueAtSave });
       onMemoCreated(memo, savedItems);
       await resetForm();
+      requestAnimationFrame(() => {
+        savedBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save memo. Please retry.';
       setSubmitError(msg);
@@ -698,88 +707,13 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
     [customers, savedResult],
   );
 
-  const buildUnsavedMemoPayload = useCallback((): { memo: Memo; items: MemoLineItem[] } | null => {
-    const validItems = items
-      .filter((it) => it.name.trim() !== '' || it.unitPrice > 0)
-      .map((it) => ({
-        ...it,
-        name: it.name.trim() || (lang === 'bn' ? 'পণ্য' : 'Item'),
-        total: roundMoney(it.quantity * it.unitPrice),
-      }));
-
-    if (validItems.length === 0) {
-      setSubmitError(
-        lang === 'bn'
-          ? 'ডাউনলোড করার আগে অন্তত একটি পণ্যের নাম বা দাম লিখুন।'
-          : 'Please enter at least one product item before downloading.',
-      );
-      return null;
+  const savedOtherMemosDue = useMemo(() => {
+    if (!savedResult) return 0;
+    if (savedCustomer && !savedResult.memo.isCancelled) {
+      return roundMoney(Math.max(0, savedCustomer.outstandingDue - savedResult.memo.remainingDue));
     }
-
-    const tempCalc = calculateMemoTotals({
-      items: validItems,
-      discountPercent,
-      gstPercent,
-      additionalCharges,
-      amountReceived,
-    });
-
-    const tempMemo: Memo = {
-      id: 'unsaved_preview',
-      ownerId: uid,
-      memoNumber: nextMemoPreview,
-      seqNumber: nextMemoSeq,
-      idempotencyKey: 'preview',
-      customerId: selectedCustomerId || 'walk_in',
-      customerName: customerName.trim() || (lang === 'bn' ? 'নগদ ক্রেতা' : 'Cash Customer'),
-      customerPhone: customerPhone.trim(),
-      customerAddress: customerAddress.trim(),
-      memoDate: memoDate || getDhakaTodayISO(),
-      dueDate: dueDate || '',
-      itemCount: validItems.length,
-      totalQuantity: tempCalc.totalQuantity,
-      subtotal: tempCalc.subtotal,
-      discountPercent,
-      discountAmount: tempCalc.discountAmount,
-      gstPercent,
-      gstAmount: tempCalc.gstAmount,
-      additionalCharges,
-      grandTotal: tempCalc.grandTotal,
-      amountReceived,
-      netPaid: tempCalc.netPaid,
-      remainingDue: tempCalc.remainingDue,
-      changeAmount: tempCalc.changeAmount,
-      paymentStatus: tempCalc.paymentStatus,
-      paymentMethod,
-      paymentNotes,
-      notes,
-      revision: 1,
-      isCancelled: false,
-      correctionReason: '',
-      businessDateTime: getDhakaDateTimeString(),
-    };
-
-    return { memo: tempMemo, items: validItems };
-  }, [
-    items,
-    lang,
-    discountPercent,
-    gstPercent,
-    additionalCharges,
-    amountReceived,
-    uid,
-    nextMemoPreview,
-    nextMemoSeq,
-    selectedCustomerId,
-    customerName,
-    customerPhone,
-    customerAddress,
-    memoDate,
-    dueDate,
-    paymentMethod,
-    paymentNotes,
-    notes,
-  ]);
+    return savedResult.otherMemosDue;
+  }, [savedResult, savedCustomer]);
 
   useEffect(() => {
     if (!offscreenExportData) return;
@@ -790,9 +724,9 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
       try {
         const validPages = offscreenPageRefs.current.filter((el): el is HTMLDivElement => el !== null);
         if (offscreenExportData.type === 'pdf') {
-          await exportPaginatedA4Pdf(validPages, `${offscreenExportData.memo.memoNumber}_Memo.pdf`);
+          await exportPaginatedA4Pdf(validPages, `${offscreenExportData.memo.memoNumber}_Invoice.pdf`);
         } else {
-          await exportPaginatedA4Png(validPages, `${offscreenExportData.memo.memoNumber}_Memo`);
+          await exportPaginatedA4Png(validPages, `${offscreenExportData.memo.memoNumber}_Invoice`);
         }
       } catch (err) {
         setSubmitError(err instanceof Error ? err.message : 'Failed to generate file.');
@@ -809,72 +743,107 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
     };
   }, [offscreenExportData]);
 
-  const handleDirectExport = (type: 'pdf' | 'png') => {
-    if (exportingType) return;
+  const handleSavedExport = (type: 'pdf' | 'png') => {
+    if (exportingType || !savedResult) return;
     setSubmitError('');
-    const payload = buildUnsavedMemoPayload();
-    if (!payload) return;
     offscreenPageRefs.current = [];
     setExportingType(type);
-    setOffscreenExportData({ memo: payload.memo, items: payload.items, type });
-  };
-
-  const handleQuickPreview = () => {
-    setSubmitError('');
-    const payload = buildUnsavedMemoPayload();
-    if (!payload) return;
-    onOpenPreview(payload.memo, payload.items, 'a4', false, previousDue);
+    setOffscreenExportData({
+      memo: savedResult.memo,
+      items: savedResult.items,
+      otherMemosDue: savedOtherMemosDue,
+      type,
+    });
   };
 
   return (
     <div className="space-y-5">
-      {/* Confirmation Banner after confirmed Firestore Save */}
+      {/* Confirmation & Download Banner after confirmed Firestore Save */}
       {savedResult && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-sm font-semibold text-emerald-950">
-                {savedResult.memo.memoNumber} {isBn ? 'সংরক্ষণ করা হয়েছে' : 'saved to Cloud Firestore'}
-              </div>
-              <div className="text-xs text-emerald-800 mt-0.5 font-mono-nums">
-                {savedResult.memo.customerName} · {formatMoney(savedResult.memo.grandTotal, currency)} ·{' '}
-                {getStatusLabel(savedResult.memo.paymentStatus, lang)}
-                {savedCustomer && savedCustomer.outstandingDue > 0 && (
-                  <span className="ml-1.5 font-semibold text-rose-700">
-                    · {isBn ? 'ক্রেতার সর্বমোট বাকি:' : 'Customer Total Due:'}{' '}
-                    {formatMoney(savedCustomer.outstandingDue, currency)}
-                  </span>
-                )}
+        <div
+          ref={savedBannerRef}
+          className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-3"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-semibold text-emerald-950">
+                  {savedResult.memo.memoNumber}{' '}
+                  {isBn
+                    ? 'সফলভাবে সংরক্ষণ করা হয়েছে — এখন ডাউনলোড বা প্রিন্ট করুন'
+                    : 'saved successfully — ready to download or print'}
+                </div>
+                <div className="text-xs text-emerald-800 mt-0.5 font-mono-nums">
+                  {savedResult.memo.customerName} · {formatMoney(savedResult.memo.grandTotal, currency)} ·{' '}
+                  {getStatusLabel(savedResult.memo.paymentStatus, lang)}
+                  {savedCustomer && savedCustomer.outstandingDue > 0 && (
+                    <span className="ml-1.5 font-semibold text-rose-700">
+                      · {isBn ? 'ক্রেতার সর্বমোট বাকি:' : 'Customer Total Due:'}{' '}
+                      {formatMoney(savedCustomer.outstandingDue, currency)}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {savedCustomer && onOpenCustomerLedger && (
-              <button
-                type="button"
-                onClick={() => onOpenCustomerLedger(savedCustomer.id)}
-                className="min-h-[40px] px-3 py-1.5 bg-white border border-emerald-300 text-emerald-900 text-xs font-medium rounded-lg hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
-              >
-                {isBn ? 'ক্রেতার খাতা' : 'Customer Ledger'}
-              </button>
-            )}
             <button
               type="button"
-              onClick={() => onOpenPreview(savedResult.memo, savedResult.items, 'a4')}
-              className="min-h-[40px] px-3 py-1.5 bg-white border border-emerald-300 text-emerald-900 text-xs font-medium rounded-lg hover:bg-emerald-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              onClick={() => setSavedResult(null)}
+              aria-label={t.common.close}
+              className="p-1.5 text-emerald-700 hover:bg-emerald-100 rounded-lg cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-200/70">
+            <button
+              type="button"
+              onClick={() => handleSavedExport('pdf')}
+              disabled={exportingType !== null}
+              className="min-h-[40px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{exportingType === 'pdf' ? t.memo.generating : t.memo.downloadPdf}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSavedExport('png')}
+              disabled={exportingType !== null}
+              className="min-h-[40px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <ImageDown className="w-3.5 h-3.5" />
+              <span>{exportingType === 'png' ? t.memo.generating : t.memo.downloadPng}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenPreview(savedResult.memo, savedResult.items, 'a4', false, savedOtherMemosDue)
+              }
+              className="min-h-[40px] px-3 py-2 bg-white border border-emerald-300 text-emerald-900 text-xs font-medium rounded-lg hover:bg-emerald-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>{t.common.a4Invoice}</span>
             </button>
             <button
               type="button"
-              onClick={() => onOpenPreview(savedResult.memo, savedResult.items, 'thermal')}
-              className="min-h-[40px] px-3 py-1.5 bg-emerald-700 text-white text-xs font-medium rounded-lg hover:bg-emerald-800 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              onClick={() =>
+                onOpenPreview(savedResult.memo, savedResult.items, 'thermal', false, savedOtherMemosDue)
+              }
+              className="min-h-[40px] px-3 py-2 bg-white border border-emerald-300 text-emerald-900 text-xs font-medium rounded-lg hover:bg-emerald-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>{t.common.thermal80mm}</span>
             </button>
+            {savedCustomer && onOpenCustomerLedger && (
+              <button
+                type="button"
+                onClick={() => onOpenCustomerLedger(savedCustomer.id)}
+                className="min-h-[40px] px-3 py-2 bg-white border border-emerald-300 text-emerald-900 text-xs font-medium rounded-lg hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+              >
+                {isBn ? 'ক্রেতার খাতা' : 'Customer Ledger'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1418,39 +1387,16 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
         )}
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleQuickPreview}
-              className="min-h-[46px] px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Eye className="w-4 h-4" />
-              <span>{t.memo.previewMemo}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDirectExport('pdf')}
-              disabled={exportingType !== null}
-              className="min-h-[46px] px-4 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Download className="w-4 h-4" />
-              <span>{exportingType === 'pdf' ? t.memo.generating : t.memo.downloadPdf}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDirectExport('png')}
-              disabled={exportingType !== null}
-              className="min-h-[46px] px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ImageDown className="w-4 h-4" />
-              <span>{exportingType === 'png' ? t.memo.generating : t.memo.downloadPng}</span>
-            </button>
-          </div>
+          <p className="text-xs text-slate-500">
+            {isBn
+              ? 'মেমো সংরক্ষণ করলে PDF, PNG এবং প্রিন্ট ডাউনলোড অপশন পাওয়া যাবে।'
+              : 'Save the memo to unlock PDF, PNG, and print download options.'}
+          </p>
 
           <button
             type="submit"
             disabled={submitting}
-            className="w-full sm:w-auto min-h-[48px] px-7 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            className="w-full sm:w-auto min-h-[48px] px-8 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Save className="w-4 h-4" />
             <span>{submitting ? t.memo.saving : t.memo.saveMemo}</span>
@@ -1458,7 +1404,7 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
         </div>
       </form>
 
-      {/* Offscreen A4 Renderer for instant 1-click PDF/PNG download without saving */}
+      {/* Offscreen A4 Renderer for 1-click PDF/PNG download of saved memo */}
       {offscreenExportData && (
         <div
           aria-hidden="true"
@@ -1468,7 +1414,7 @@ export const CreateMemoView: React.FC<CreateMemoViewProps> = ({
             profile={profile}
             memo={offscreenExportData.memo}
             items={offscreenExportData.items}
-            otherMemosDue={previousDue}
+            otherMemosDue={offscreenExportData.otherMemosDue}
             lang={lang}
             pageRefs={offscreenPageRefs}
           />

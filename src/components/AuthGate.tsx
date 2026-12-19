@@ -27,6 +27,7 @@ import {
 import { auth, firebaseProjectId } from '../firebase';
 import { getT } from '../i18n/translations';
 import type { AppLanguage } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthGateProps {
   lang: AppLanguage;
@@ -327,7 +328,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg">
+        <div className="flex items-center gap-2">
+          <PWAInstallButton lang={lang} variant="header" />
+          <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg">
           <button
             type="button"
             onClick={() => onToggleLang('en')}
@@ -346,6 +349,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           >
             বাংলা
           </button>
+        </div>
         </div>
       </div>
 

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { AppLanguage, BusinessProfile, NavSection } from '../types';
 import { getT } from '../i18n/translations';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LayoutProps {
   activeSection: NavSection;
@@ -166,6 +167,7 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton lang={lang} variant="header" />
             <button
               type="button"
               onClick={onRefresh}
@@ -262,6 +264,10 @@ export const Layout: React.FC<LayoutProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="mb-3">
+              <PWAInstallButton lang={lang} variant="full" />
             </div>
 
             <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200">

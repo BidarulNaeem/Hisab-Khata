@@ -15,6 +15,7 @@ import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { TransactionsHistoryView } from './components/TransactionsHistoryView';
 import { AllMemosView } from './components/AllMemosView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { auth, testConnection } from './firebase';
 import {
   defaultBusinessProfile,
@@ -242,16 +243,19 @@ function MainApp() {
 
   if (!user || !emailVerified) {
     return (
-      <AuthGate
-        lang={lang}
-        onToggleLang={handleToggleLang}
-        unverifiedUser={user && !emailVerified ? user : null}
-        onPendingProfile={(info) => setPendingSignupProfile(info)}
-        onEmailVerified={(verifiedUser) => {
-          setUser(verifiedUser);
-          setEmailVerified(true);
-        }}
-      />
+      <>
+        <AuthGate
+          lang={lang}
+          onToggleLang={handleToggleLang}
+          unverifiedUser={user && !emailVerified ? user : null}
+          onPendingProfile={(info) => setPendingSignupProfile(info)}
+          onEmailVerified={(verifiedUser) => {
+            setUser(verifiedUser);
+            setEmailVerified(true);
+          }}
+        />
+        <OfflineIndicator lang={lang} />
+      </>
     );
   }
 
@@ -494,6 +498,7 @@ function MainApp() {
           />
         );
       })()}
+      <OfflineIndicator lang={lang} />
     </Layout>
   );
 }
